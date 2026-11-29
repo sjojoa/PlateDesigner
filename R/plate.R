@@ -3,8 +3,12 @@
 
 PLATE_FORMATS <- list(
   "6" = c(2, 3), "12" = c(3, 4), "24" = c(4, 6),
-  "48" = c(6, 8), "96" = c(8, 12), "384" = c(16, 24)
+  "48" = c(6, 8), "96" = c(8, 12), "384" = c(16, 24), "1536" = c(32, 48)
 )
+# Row labels A-Z then AA-AZ (the usual 1536-well naming; tidyqpcr's own
+# 1536 helper uses Aa-Hd instead).
+ROW_LABELS <- c(LETTERS, paste0("A", LETTERS))
+MAX_COLS <- 100
 
 plate_dims <- function(n_wells) {
   d <- PLATE_FORMATS[[as.character(n_wells)]]
@@ -13,13 +17,21 @@ plate_dims <- function(n_wells) {
 }
 
 # One row per well, ordered across rows (A1, A2, ... B1, ...) like tidyqpcr.
-blank_plate <- function(n_wells) {
-  d <- plate_dims(n_wells)
-  p <- expand.grid(well_col = seq_len(d[["cols"]]), well_row = LETTERS[seq_len(d[["rows"]])],
+# Give a standard size (blank_plate(96)) or your own rows and columns
+# (blank_plate(rows = 5, cols = 7)).
+blank_plate <- function(n_wells, rows = plate_dims(n_wells)[["rows"]], cols = plate_dims(n_wells)[["cols"]]) {
+  rows <- as.integer(rows); cols <- as.integer(cols)
+  if (length(rows) != 1 || is.na(rows) || rows < 1 || rows > length(ROW_LABELS))
+    stop("Rows must be between 1 and ", length(ROW_LABELS), ".")
+  if (length(cols) != 1 || is.na(cols) || cols < 1 || cols > MAX_COLS)
+    stop("Columns must be between 1 and ", MAX_COLS, ".")
+  p <- expand.grid(well_col = seq_len(cols), well_row = ROW_LABELS[seq_len(rows)],
                    stringsAsFactors = FALSE)
   p <- p[, c("well_row", "well_col")]
   data.frame(well = paste0(p$well_row, p$well_col), p, stringsAsFactors = FALSE)
 }
+
+plate_shape <- function(plate) c(rows = length(unique(plate$well_row)), cols = max(plate$well_col))
 
 variable_names <- function(plate) setdiff(names(plate), c("well", "well_row", "well_col"))
 
@@ -53,11 +65,11 @@ parse_wells <- function(text, plate) {
   }
   out <- character()
   for (p in parts) {
-    m <- regmatches(p, regexec("^([A-Z](?:-[A-Z])?)?:?([0-9]+(?:-[0-9]+)?)?$", p, perl = TRUE))[[1]]
-    if (grepl("^[A-Z][0-9]+[:-][A-Z][0-9]+$", p)) {     # corner to corner
+    m <- regmatches(p, regexec("^([A-Z]{1,2}(?:-[A-Z]{1,2})?)?:?([0-9]+(?:-[0-9]+)?)?$", p, perl = TRUE))[[1]]
+    if (grepl("^[A-Z]{1,2}[0-9]+[:-][A-Z]{1,2}[0-9]+$", p)) {     # corner to corner
       e <- strsplit(p, "[:-]")[[1]]
-      r <- span(paste(substr(e, 1, 1), collapse = "-"), rows)
-      cl <- span(paste(substring(e, 2), collapse = "-"), seq_len(ncol))
+      r <- span(paste(sub("[0-9]+$", "", e), collapse = "-"), rows)
+      cl <- span(paste(sub("^[A-Z]+", "", e), collapse = "-"), seq_len(ncol))
     } else if (length(m) && nzchar(p) && p != ":") {
       if (grepl("^[0-9]", p)) stop("Start columns with ':' (e.g. :5) or give a row (e.g. A5): '", p, "'")
       r <- span(m[2], rows)
@@ -88,7 +100,7 @@ fill_series <- function(plate, wells, var, values, by = c("across", "down"), eac
   if (!var %in% names(plate)) plate[[var]] <- NA_character_
   idx <- which(plate$well %in% wells)
   if (!length(idx)) return(plate)
-  r <- match(plate$well_row[idx], LETTERS); cl <- plate$well_col[idx]
+  r <- match(plate$well_row[idx], ROW_LABELS); cl <- plate$well_col[idx]
   pos <- if (by == "across") order(order(r, cl)) else order(order(cl, r))
   each <- suppressWarnings(as.integer(each))
   if (!length(each) || anyNA(each) || any(each < 1)) stop("Repeats must be whole numbers of 1 or more.")
@@ -119,7 +131,7 @@ empty_rules <- function() data.frame(variable = character(), values = character(
 
 write_layout <- function(plate, file) utils::write.csv(plate, file, row.names = FALSE, na = "")
 
-# Read a layout CSV and return list(plate, n_wells). Every variable becomes
+# Read a layout CSV and return list(plate, format), format = "96" etc. or "custom". Every variable becomes
 # text; missing wells are added back as empty so the plate is complete.
 read_layout <- function(file) {
   x <- utils::read.csv(file, colClasses = "character", na.strings = "", check.names = FALSE)
@@ -130,17 +142,21 @@ read_layout <- function(file) {
   }
   x$well_row <- toupper(trimws(x$well_row))
   x$well_col <- as.integer(x$well_col)
-  if (anyNA(x$well_col) || !all(x$well_row %in% LETTERS)) stop("Could not read well rows/columns.")
-  nr <- max(match(x$well_row, LETTERS)); nc <- max(x$well_col)
-  fits <- vapply(PLATE_FORMATS, function(d) d[1] >= nr && d[2] >= nc, logical(1))
-  if (!any(fits)) stop("Layout is larger than a 384-well plate.")
-  n <- as.integer(names(PLATE_FORMATS)[which(fits)[1]])
-  plate <- blank_plate(n)
+  if (anyNA(x$well_col) || !all(x$well_row %in% ROW_LABELS)) stop("Could not read well rows/columns.")
+  nr <- max(match(x$well_row, ROW_LABELS)); nc <- max(x$well_col)
   x$well <- paste0(x$well_row, x$well_col)
+  # A full grid that is not a standard size is a custom plate; otherwise use
+  # the smallest standard plate it fits on.
+  fits <- vapply(PLATE_FORMATS, function(d) d[1] >= nr && d[2] >= nc, logical(1))
+  full <- all(outer(ROW_LABELS[seq_len(nr)], seq_len(nc), paste0) %in% x$well)
+  exact <- vapply(PLATE_FORMATS, function(d) d[1] == nr && d[2] == nc, logical(1))
+  format <- if (any(exact)) names(PLATE_FORMATS)[exact]
+            else if (!full && any(fits)) names(PLATE_FORMATS)[which(fits)[1]] else "custom"
+  plate <- if (format == "custom") blank_plate(rows = nr, cols = nc) else blank_plate(as.integer(format))
   for (v in setdiff(names(x), c("well", "well_row", "well_col"))) {
     plate[[v]] <- x[[v]][match(plate$well, x$well)]
   }
-  list(plate = plate, n_wells = n)
+  list(plate = plate, format = format)
 }
 
 # Draw the plate. x = column number, y = -row number (row A on top); plain
@@ -150,7 +166,7 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
   nr <- length(unique(plate$well_row)); nc <- max(plate$well_col)
   df <- plate
   df$x <- df$well_col
-  df$y <- -match(df$well_row, LETTERS)
+  df$y <- -match(df$well_row, ROW_LABELS)
   df$sel <- df$well %in% selected
   has_fill <- !is.null(fill_var) && fill_var %in% names(df)
   df$fill <- if (has_fill) df[[fill_var]] else NA
@@ -165,11 +181,12 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
                        width = 0.95, height = 0.95) +
     ggplot2::geom_text(ggplot2::aes(label = lab), size = size, lineheight = 0.85) +
     ggplot2::scale_x_continuous(breaks = seq_len(nc), position = "top", expand = c(0, 0.1)) +
-    ggplot2::scale_y_continuous(breaks = -seq_len(nr), labels = LETTERS[seq_len(nr)], expand = c(0, 0.1)) +
+    ggplot2::scale_y_continuous(breaks = -seq_len(nr), labels = ROW_LABELS[seq_len(nr)], expand = c(0, 0.1)) +
     ggplot2::coord_equal() +
     ggplot2::labs(x = NULL, y = NULL, fill = if (has_fill) fill_var else NULL, title = title) +
     ggplot2::theme_minimal(base_size = 14) +
-    ggplot2::theme(panel.grid = ggplot2::element_blank(), legend.position = "bottom")
+    ggplot2::theme(panel.grid = ggplot2::element_blank(), legend.position = "bottom",
+                   axis.text = ggplot2::element_text(size = max(5, 11 * min(1, 24 / max(nc, 1.5 * nr)))))
   if (!has_fill) g <- g + ggplot2::scale_fill_manual(values = "white", na.value = "white", guide = "none")
   else g <- g + ggplot2::scale_fill_discrete(na.value = "white", na.translate = FALSE)
   g
@@ -184,7 +201,7 @@ box_text <- function(plate, xmin, xmax, ymin, ymax) {
 }
 
 nearest_well <- function(plate, x, y) {
-  y0 <- -match(plate$well_row, LETTERS)
+  y0 <- -match(plate$well_row, ROW_LABELS)
   d <- (plate$well_col - x)^2 + (y0 - y)^2
   if (min(d) > 0.5^2) return(character())
   plate$well[which.min(d)]

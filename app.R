@@ -9,7 +9,12 @@ well_help <- "A1, A2 · A1-3 (row A, columns 1-3) · A-C:1-3 (rows A-C, columns 
 ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
   sidebar = sidebar(width = 360,
-    selectInput("n_wells", "Plate", names(PLATE_FORMATS), selected = "96"),
+    selectInput("n_wells", "Plate", c(setNames(names(PLATE_FORMATS), paste(names(PLATE_FORMATS), "wells")),
+                                      "Custom (rows x columns)" = "custom"), selected = "96"),
+    conditionalPanel("input.n_wells == 'custom'",
+      layout_columns(
+        numericInput("custom_rows", paste0("Rows (1-", length(ROW_LABELS), ")"), 8, min = 1, max = length(ROW_LABELS)),
+        numericInput("custom_cols", paste0("Columns (1-", MAX_COLS, ")"), 12, min = 1, max = MAX_COLS))),
     actionButton("clear", "Clear whole plate", class = "btn-sm btn-outline-danger"),
     hr(),
     h6(textOutput("form_title", inline = TRUE)),
@@ -59,8 +64,21 @@ server <- function(input, output, session) {
   built <- reactive(build_plate(base(), rules()))
   plate <- reactive(built()$plate)
 
-  observeEvent(input$n_wells, {
-    if (nrow(base()) != as.integer(input$n_wells)) base(blank_plate(as.integer(input$n_wells)))
+  # The plate size picked in the sidebar. Debounced so that several inputs
+  # changed together (e.g. by an import) settle before the plate is resized.
+  new_blank <- function() if (input$n_wells == "custom") blank_plate(rows = input$custom_rows, cols = input$custom_cols)
+                          else blank_plate(as.integer(input$n_wells))
+  size_choice <- debounce(reactive(list(input$n_wells, input$custom_rows, input$custom_cols)), 300)
+  observeEvent(size_choice(), {
+    b <- tryCatch(new_blank(), error = function(e) e)
+    if (inherits(b, "error")) return(showNotification(conditionMessage(b), type = "error"))
+    if (!identical(plate_shape(b), plate_shape(base()))) base(b)
+  }, ignoreInit = TRUE)
+  # Switching to Custom starts from the current plate's shape.
+  observeEvent(input$n_wells, if (input$n_wells == "custom") {
+    d <- plate_shape(base())
+    updateNumericInput(session, "custom_rows", value = d[["rows"]])
+    updateNumericInput(session, "custom_cols", value = d[["cols"]])
   }, ignoreInit = TRUE)
 
   # Wells currently typed in the Wells box (outlined on the plate).
@@ -119,7 +137,7 @@ server <- function(input, output, session) {
     footer = tagList(modalButton("Cancel"), actionButton("clear_ok", "Clear plate", class = "btn-danger")))))
   observeEvent(input$clear_ok, {
     removeModal(); stop_editing()
-    rules(empty_rules()); base(blank_plate(as.integer(input$n_wells)))
+    rules(empty_rules()); base(tryCatch(new_blank(), error = function(e) blank_plate(96)))
     updateTextInput(session, "wells", value = "")
   })
 
@@ -144,8 +162,11 @@ server <- function(input, output, session) {
     r <- tryCatch(read_layout(input$import$datapath), error = function(e) e)
     if (inherits(r, "error")) return(showNotification(conditionMessage(r), type = "error"))
     rules(empty_rules()); base(r$plate); stop_editing()
-    updateSelectInput(session, "n_wells", selected = as.character(r$n_wells))
-    showNotification(paste("Imported", input$import$name, "as a", r$n_wells, "well plate."))
+    d <- plate_shape(r$plate)
+    updateSelectInput(session, "n_wells", selected = r$format)
+    updateNumericInput(session, "custom_rows", value = d[["rows"]])
+    updateNumericInput(session, "custom_cols", value = d[["cols"]])
+    showNotification(paste0("Imported ", input$import$name, " (", d[["rows"]], " x ", d[["cols"]], " wells)."))
   })
 
   known_vars <- character()
@@ -171,7 +192,10 @@ server <- function(input, output, session) {
 
   stamp <- function(ext) function() paste0("plate_layout_", format(Sys.Date()), ".", ext)
   output$dl_csv <- downloadHandler(stamp("csv"), function(file) write_layout(plate(), file))
-  dims <- function() { d <- plate_dims(nrow(plate())); c(w = 1.1 * d[["cols"]] + 1, h = 1.1 * d[["rows"]] + 2) }
+  dims <- function() {   # ~1.1 inch per well, shrunk so big plates stay under 20 inches wide
+    d <- plate_shape(plate()); f <- min(1, 20 / (1.1 * d[["cols"]] + 1))
+    c(w = f * (1.1 * d[["cols"]] + 1), h = f * (1.1 * d[["rows"]]) + 2)
+  }
   output$dl_png <- downloadHandler(stamp("png"), function(file)
     ggplot2::ggsave(file, fig(), width = dims()[["w"]], height = dims()[["h"]], dpi = 200, bg = "white"))
   output$dl_pdf <- downloadHandler(stamp("pdf"), function(file)

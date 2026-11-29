@@ -3,7 +3,8 @@ library(testthat)
 source(file.path(if (basename(getwd()) == "tests") ".." else ".", "R", "plate.R"))
 
 test_that("plate geometry matches standard formats", {
-  expected <- list("6" = c(2, 3), "12" = c(3, 4), "24" = c(4, 6), "48" = c(6, 8), "96" = c(8, 12), "384" = c(16, 24))
+  expected <- list("6" = c(2, 3), "12" = c(3, 4), "24" = c(4, 6), "48" = c(6, 8), "96" = c(8, 12),
+                   "384" = c(16, 24), "1536" = c(32, 48))
   for (n in names(expected)) {
     p <- blank_plate(as.integer(n))
     expect_equal(nrow(p), as.integer(n))
@@ -13,6 +14,25 @@ test_that("plate geometry matches standard formats", {
   p <- blank_plate(384)
   expect_equal(p$well[c(1, 24, 25, 384)], c("A1", "A24", "B1", "P24"))
   expect_error(blank_plate(100))
+  p <- blank_plate(1536)
+  expect_equal(p$well[c(1, 48, 26 * 48 + 1, 1536)], c("A1", "A48", "AA1", "AF48"))
+  p <- blank_plate(rows = 5, cols = 7)
+  expect_equal(nrow(p), 35); expect_equal(tail(p$well, 1), "E7")
+  expect_error(blank_plate(rows = 0, cols = 3)); expect_error(blank_plate(rows = 53, cols = 3))
+  expect_error(blank_plate(rows = 3, cols = 101))
+})
+
+test_that("two-letter rows on 1536 plates", {
+  p <- blank_plate(1536)
+  expect_equal(parse_wells("AA1-2", p), c("AA1", "AA2"))
+  expect_equal(parse_wells("z-ab:48", p), c("Z48", "AA48", "AB48"))
+  expect_equal(parse_wells("Y47:AA48", p), c("Y47", "Y48", "Z47", "Z48", "AA47", "AA48"))
+  expect_length(parse_wells("AF", p), 48)
+  expect_error(parse_wells("AG1", p))
+  expect_equal(nearest_well(p, 2, -27), "AA2")
+  expect_equal(box_text(p, 0.6, 1.4, -27.4, -25.6), "Z-AA:1")
+  q <- fill_series(p, c("Z1", "AA1"), "s", c("x", "y"), "down")
+  expect_equal(q$s[match(c("Z1", "AA1"), q$well)], c("x", "y"))
 })
 
 test_that("parse_wells understands all the well formats", {
@@ -78,13 +98,20 @@ test_that("CSV export/import round trip, and tidyqpcr compatibility", {
   f <- tempfile(fileext = ".csv")
   write_layout(p, f)
   r <- read_layout(f)
-  expect_equal(r$n_wells, 384)
+  expect_equal(r$format, "384")
   expect_equal(r$plate, p)
   # plate size is inferred from the largest well; missing wells come back empty
   utils::write.csv(data.frame(well = c("A1", "C4"), sample = c("a", "b")), f, row.names = FALSE)
   r <- read_layout(f)
-  expect_equal(r$n_wells, 12)
+  expect_equal(r$format, "12")
   expect_equal(sum(!is.na(r$plate$sample)), 2)
+  # custom plate round trip, and 1536
+  p <- fill_series(blank_plate(rows = 5, cols = 7), "E7", "s", "x")
+  write_layout(p, f); r <- read_layout(f)
+  expect_equal(r$format, "custom"); expect_equal(r$plate, p)
+  p <- fill_series(blank_plate(1536), "AF48", "s", "x")
+  write_layout(p, f); r <- read_layout(f)
+  expect_equal(r$format, "1536"); expect_equal(r$plate, p)
   if (requireNamespace("tidyqpcr", quietly = TRUE)) {
     expect_s3_class(tidyqpcr::display_plate(p), "ggplot")
   }

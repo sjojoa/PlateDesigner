@@ -1,6 +1,6 @@
 # PlateDesigner
 
-Point-and-click plate layouts (6, 12, 24, 48, 96, 384 wells), inspired by
+Point-and-click plate layouts (6, 12, 24, 48, 96, 384, 1536 wells, or your own rows x columns), inspired by
 `tidyqpcr`'s `create_blank_plate()` / `label_plate_rowcol()` / `display_plate()`.
 
 ## Start it
@@ -11,7 +11,8 @@ If you move this folder or reinstall R, rebuild the launcher:
 `bash tools/make_desktop_app.sh`
 
 ## Use it
-1. Pick the plate size.
+1. Pick the plate size, or **Custom** and type rows (up to 52) and columns (up to 100).
+   Rows go A-Z then AA, AB, ... (1536-well rows are A-AF). Changing size keeps your assignments.
 2. Fill in an **assignment** and click **Add to plate**:
    - **Variable name**, e.g. `sample`
    - **Values**, comma-separated, e.g. `S1, S2, S3`
@@ -44,6 +45,9 @@ Tips: same value along each row = Across rows with Repeat = number of columns.
 Same value down each column = Down columns with Repeat = number of rows.
 
 ## Using the CSV with tidyqpcr
+Note: tidyqpcr's `create_blank_plate_1536well()` names rows Aa-Hd; this app uses the
+standard A-AF, so join on `well` from this app's CSV rather than mixing the two.
+
 Columns are `well`, `well_row`, `well_col`, then one per variable — the same names tidyqpcr uses:
 ```r
 layout <- read.csv("plate_layout.csv")
