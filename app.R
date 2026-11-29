@@ -4,118 +4,127 @@
 library(shiny)
 library(bslib)
 
+well_help <- "A1, A2 · A1-3 (row A, columns 1-3) · A-C:1-3 (rows A-C, columns 1-3) · B (whole row) · :5 (whole column)"
+
 ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
-  sidebar = sidebar(width = 340,
+  sidebar = sidebar(width = 360,
     selectInput("n_wells", "Plate", names(PLATE_FORMATS), selected = "96"),
-    actionButton("new_plate", "New blank plate", class = "btn-sm btn-outline-danger"),
     hr(),
-    textInput("new_var", "New variable", placeholder = "e.g. sample, target, dilution"),
-    actionButton("add_var", "Add variable", class = "btn-sm"),
-    hr(),
-    selectInput("var", "Variable to fill", character()),
-    radioButtons("fill_mode", NULL, inline = TRUE,
-                 c("One value" = "value", "Series" = "series")),
-    conditionalPanel("input.fill_mode == 'value'",
-      textInput("value", "Value (blank = clear)")),
-    conditionalPanel("input.fill_mode == 'series'",
-      textInput("values", "Values, comma-separated", placeholder = "S1, S2, S3"),
-      selectInput("by", "Fill", c("Well by well across rows" = "across",
-                                  "Well by well down columns" = "down",
-                                  "Same value along each row" = "row",
-                                  "Same value down each column" = "column")),
-      numericInput("each", "Repeat each value (replicates)", 1, min = 1, step = 1)),
-    actionButton("apply", "Fill selected wells", class = "btn-primary"),
+    h6("Add an assignment"),
+    textInput("variable", "Variable name", placeholder = "e.g. sample"),
+    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2, S3"),
+    numericInput("each", "Repeat each value (times)", 1, min = 1, step = 1),
+    radioButtons("by", "Fill direction", inline = TRUE,
+                 c("Across rows (A1, A2...)" = "across", "Down columns (A1, B1...)" = "down")),
+    textInput("wells", "Wells", placeholder = "e.g. A-C:1-3"),
+    helpText(well_help, br(), "Or click a well / drag a box on the plate to fill this in."),
+    actionButton("add", "Add to plate", class = "btn-primary"),
+    textOutput("preview"),
     hr(),
     fileInput("import", "Import layout CSV", accept = ".csv"),
     downloadButton("dl_csv", "Layout CSV", class = "btn-sm"),
     downloadButton("dl_png", "PNG", class = "btn-sm"),
     downloadButton("dl_pdf", "PDF", class = "btn-sm")
   ),
+  # Tell the server when a drag ends; the brush is only read then, so the
+  # plot never redraws mid-drag (which used to leave stuck boxes behind).
+  tags$script(HTML("let dragging = false;
+    $(document).on('mousedown', '#plate', () => { dragging = true; });
+    $(document).on('mouseup', () => { if (!dragging) return; dragging = false;
+      setTimeout(() => Shiny.setInputValue('plate_mouseup', Date.now(), {priority: 'event'}), 0); });")),
   card(
-    card_header("Drag to select a block, click a well to toggle it. Bare letters/numbers below pick whole rows/columns."),
-    layout_columns(col_widths = c(5, 3, 2, 2),
-      textInput("sel_text", NULL, placeholder = "Select by text, e.g. A1:B6, C, 12"),
-      actionButton("sel_go", "Select", class = "btn-sm"),
-      checkboxInput("sel_add", "Add to selection", FALSE),
-      actionButton("sel_clear", "Clear selection", class = "btn-sm")),
     plotOutput("plate", height = "520px", click = "plate_click",
-               brush = brushOpts("plate_brush", resetOnNew = TRUE)),
+               brush = brushOpts("plate_brush", delay = 100, resetOnNew = TRUE)),
     layout_columns(
       selectInput("fill_var", "Colour by", character()),
       checkboxGroupInput("label_vars", "Show in wells", character(), inline = TRUE)),
-    textOutput("status")
+    uiOutput("errors")
   ),
+  card(card_header("Assignments (applied top to bottom; later ones overwrite earlier ones)"),
+    DT::DTOutput("rules"),
+    div(actionButton("del", "Delete selected", class = "btn-sm"),
+        actionButton("clear", "Delete all", class = "btn-sm btn-outline-danger"))),
   card(card_header("Layout table"), DT::DTOutput("table"))
 )
 
 server <- function(input, output, session) {
-  plate <- reactiveVal(blank_plate(96))
-  selected <- reactiveVal(character())
-  msg <- reactiveVal("")
+  base <- reactiveVal(blank_plate(96))     # blank, or an imported layout
+  rules <- reactiveVal(empty_rules())
+  built <- reactive(build_plate(base(), rules()))
+  plate <- reactive(built()$plate)
 
-  try_do <- function(expr) tryCatch(expr, error = function(e) { msg(conditionMessage(e)); NULL })
+  observeEvent(input$n_wells, {
+    if (nrow(base()) != as.integer(input$n_wells)) base(blank_plate(as.integer(input$n_wells)))
+  }, ignoreInit = TRUE)
+
+  # Wells currently typed in the Wells box (outlined on the plate).
+  typed <- reactive(tryCatch(parse_wells(input$wells, plate()), error = function(e) e))
+  output$preview <- renderText({
+    w <- typed()
+    if (!nzchar(trimws(input$wells))) "" else if (inherits(w, "error")) conditionMessage(w)
+    else paste(length(w), "wells:", paste(head(w, 8), collapse = " "), if (length(w) > 8) "...")
+  })
+
+  observeEvent(input$add, {
+    r <- data.frame(variable = trimws(input$variable), values = input$values,
+                    each = max(1L, as.integer(input$each %||% 1)), wells = input$wells,
+                    by = input$by, stringsAsFactors = FALSE)
+    test <- build_plate(plate(), r)          # check before adding
+    if (length(test$errors)) return(showNotification(sub("^#1: ", "", test$errors), type = "error"))
+    rules(rbind(rules(), r))
+    updateTextInput(session, "wells", value = "")
+  })
+  observeEvent(input$del, {
+    i <- input$rules_rows_selected
+    if (length(i)) rules(rules()[-i, , drop = FALSE])
+  })
+  observeEvent(input$clear, { rules(empty_rules()); base(blank_plate(as.integer(input$n_wells))) })
+
+  redraw <- reactiveVal(0)
+  # Mouse: a click toggles one well in the Wells box, a drag replaces it with
+  # the box when the mouse is released.
+  observeEvent(input$plate_click, {
+    w <- nearest_well(plate(), input$plate_click$x, input$plate_click$y)
+    if (!length(w)) return()
+    cur <- if (inherits(typed(), "error")) character() else typed()
+    keep <- if (w %in% cur) setdiff(cur, w) else c(cur, w)
+    updateTextInput(session, "wells", value = paste(plate()$well[plate()$well %in% keep], collapse = ", "))
+  })
+  observeEvent(input$plate_mouseup, {
+    b <- input$plate_brush
+    if (is.null(b)) return()
+    updateTextInput(session, "wells", value = box_text(plate(), b$xmin, b$xmax, b$ymin, b$ymax))
+    redraw(redraw() + 1)   # a redraw clears the drawn box (session$resetBrush does not here)
+  })
+
+  observeEvent(input$import, {
+    r <- tryCatch(read_layout(input$import$datapath), error = function(e) e)
+    if (inherits(r, "error")) return(showNotification(conditionMessage(r), type = "error"))
+    rules(empty_rules()); base(r$plate)
+    updateSelectInput(session, "n_wells", selected = as.character(r$n_wells))
+    showNotification(paste("Imported", input$import$name, "as a", r$n_wells, "well plate."))
+  })
 
   known_vars <- character()
   observeEvent(plate(), {
     vars <- variable_names(plate())
     new_vars <- setdiff(vars, known_vars); known_vars <<- vars
-    keep <- function(x) if (isTruthy(x) && all(x %in% vars)) x else NULL
-    updateSelectInput(session, "var", choices = vars, selected = keep(input$var) %||% tail(vars, 1))
-    updateSelectInput(session, "fill_var", choices = c("(none)" = "", vars), selected = keep(input$fill_var) %||% "")
+    fv <- if (isTruthy(input$fill_var) && input$fill_var %in% vars) input$fill_var else head(new_vars, 1)
+    updateSelectInput(session, "fill_var", choices = c("(none)" = "", vars), selected = fv %||% "")
     updateCheckboxGroupInput(session, "label_vars", choices = vars, inline = TRUE,
                              selected = intersect(c(input$label_vars, new_vars), vars))
   })
 
-  observeEvent(input$new_plate, {
-    plate(blank_plate(as.integer(input$n_wells))); selected(character())
-    msg(paste("New", input$n_wells, "well plate."))
-  })
-  observeEvent(input$add_var, {
-    p <- try_do(add_variable(plate(), input$new_var))
-    if (!is.null(p)) {
-      plate(p); updateTextInput(session, "new_var", value = "")
-      msg(paste("Added variable", trimws(input$new_var)))
-    }
+  output$errors <- renderUI({
+    e <- built()$errors
+    if (length(e)) div(class = "text-danger", "Not applied after the plate size changed:", tags$ul(lapply(e, tags$li)))
   })
 
-  set_sel <- function(w) selected(if (isTRUE(input$sel_add)) union(selected(), w) else w)
-  observeEvent(input$plate_brush, {
-    b <- input$plate_brush
-    set_sel(wells_in_box(plate(), b$xmin, b$xmax, b$ymin, b$ymax))
-  })
-  observeEvent(input$plate_click, {
-    w <- nearest_well(plate(), input$plate_click$x, input$plate_click$y)
-    if (length(w)) selected(if (w %in% selected()) setdiff(selected(), w) else union(selected(), w))
-  })
-  observeEvent(input$sel_go, { w <- try_do(parse_wells(input$sel_text, plate())); if (!is.null(w)) set_sel(w) })
-  observeEvent(input$sel_clear, selected(character()))
-
-  observeEvent(input$apply, {
-    if (!length(selected())) return(msg("Select some wells first."))
-    if (!isTruthy(input$var)) return(msg("Add a variable first."))
-    p <- try_do(if (input$fill_mode == "value") {
-      assign_value(plate(), selected(), input$var, trimws(input$value))
-    } else {
-      fill_series(plate(), selected(), input$var, strsplit(input$values, ",")[[1]],
-                  by = input$by, each = max(1, as.integer(input$each %||% 1)))
-    })
-    if (!is.null(p)) { plate(p); msg(paste("Filled", length(selected()), "wells of", input$var)) }
-  })
-
-  observeEvent(input$import, {
-    r <- try_do(read_layout(input$import$datapath))
-    if (!is.null(r)) {
-      plate(r$plate); selected(character())
-      updateSelectInput(session, "n_wells", selected = as.character(r$n_wells))
-      msg(paste("Imported", input$import$name, "as a", r$n_wells, "well plate."))
-    }
-  })
-
-  fig <- function(sel = character())
-    plot_plate(plate(), input$fill_var, input$label_vars, sel)
-  output$plate <- renderPlot(fig(selected()), res = 96)
-  output$status <- renderText(paste0(length(selected()), " wells selected. ", msg()))
+  fig <- function(sel = character()) plot_plate(plate(), input$fill_var, input$label_vars, sel)
+  output$plate <- renderPlot({ redraw(); fig(if (inherits(typed(), "error")) character() else typed()) }, res = 96)
+  output$rules <- DT::renderDT(rules(), rownames = TRUE, selection = "multiple",
+                               options = list(dom = "t", pageLength = 1000, ordering = FALSE))
   output$table <- DT::renderDT(plate(), rownames = FALSE, options = list(pageLength = 12, scrollX = TRUE))
 
   stamp <- function(ext) function() paste0("plate_layout_", format(Sys.Date()), ".", ext)

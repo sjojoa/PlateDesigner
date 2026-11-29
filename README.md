@@ -11,14 +11,33 @@ If you move this folder or reinstall R, rebuild the launcher:
 `bash tools/make_desktop_app.sh`
 
 ## Use it
-1. Pick the plate size, click **New blank plate**.
-2. Add variables (e.g. `sample`, `target`, `dilution`).
-3. Select wells: drag a box, click wells to toggle, or type `A1:B6`, `C` (row C), `12` (column 12).
-   Tick **Add to selection** to build up a selection.
-4. Fill: **One value** for every selected well, or **Series** (`S1, S2, S3`) across/down wells,
-   or one value per row / per column. **Repeat each** = replicates (3 → S1 S1 S1 S2 S2 S2 ...).
-5. **Colour by** and **Show in wells** control the picture.
-6. Download the layout CSV (and PNG/PDF). **Import layout CSV** to keep editing later.
+1. Pick the plate size.
+2. Fill in an **assignment** and click **Add to plate**:
+   - **Variable name**, e.g. `sample`
+   - **Values**, comma-separated, e.g. `S1, S2, S3`
+   - **Repeat each value**: 3 gives S1 S1 S1 S2 S2 S2 ... (replicates)
+   - **Fill direction**: across rows (A1, A2, ...) or down columns (A1, B1, ...)
+   - **Wells**, any mix of:
+
+     | Type        | Means                          |
+     |-------------|--------------------------------|
+     | `A1, A2`    | those wells                    |
+     | `A1-3`      | row A, columns 1 to 3          |
+     | `A-C:1-3`   | rows A to C, columns 1 to 3    |
+     | `A:5`       | row A, column 5                |
+     | `B` / `B-D` | whole row(s)                   |
+     | `:5` / `:1-3` | whole column(s)              |
+     | `A1:C3`     | block from corner A1 to C3     |
+
+     Or click wells / drag a box on the plate to fill the Wells box in.
+   If there are more wells than values, the values start again from the first.
+3. Assignments are listed under the plate and applied top to bottom (later ones win).
+   Select rows there and click **Delete selected** to undo them.
+4. **Colour by** and **Show in wells** control the picture.
+5. Download the layout CSV (and PNG/PDF). **Import layout CSV** to keep editing later.
+
+Tips: same value along each row = Across rows with Repeat = number of columns.
+Same value down each column = Down columns with Repeat = number of rows.
 
 ## Using the CSV with tidyqpcr
 Columns are `well`, `well_row`, `well_col`, then one per variable — the same names tidyqpcr uses:

@@ -15,45 +15,60 @@ test_that("plate geometry matches standard formats", {
   expect_error(blank_plate(100))
 })
 
-test_that("parse_wells understands wells, ranges, rows, columns", {
+test_that("parse_wells understands all the well formats", {
   p <- blank_plate(96)
   expect_equal(parse_wells("A1, b2", p), c("A1", "B2"))
-  expect_equal(parse_wells("A1:B2", p), c("A1", "A2", "B1", "B2"))
-  expect_equal(parse_wells("B2:A1", p), c("A1", "A2", "B1", "B2"))
+  expect_equal(parse_wells("A1-3", p), c("A1", "A2", "A3"))
+  expect_equal(parse_wells("A:1-3", p), c("A1", "A2", "A3"))
+  expect_equal(parse_wells("A-B:1-2", p), c("A1", "A2", "B1", "B2"))
+  expect_equal(parse_wells("a - b : 1 - 2", p), c("A1", "A2", "B1", "B2"))
+  expect_equal(parse_wells("B-A:5", p), c("A5", "B5"))
+  expect_equal(parse_wells("A1:B2", p), parse_wells("B2-A1", p))
   expect_length(parse_wells("C", p), 12)
-  expect_length(parse_wells("12", p), 8)
+  expect_length(parse_wells("C-D", p), 24)
+  expect_length(parse_wells(":12", p), 8)
+  expect_length(parse_wells(":1-3", p), 24)
   expect_error(parse_wells("Z9", p))
+  expect_error(parse_wells("A13", p))
+  expect_error(parse_wells("5", p), "Start columns")
+  expect_error(parse_wells("", p))
+  expect_equal(wells_text(c("A", "B", "C"), 1:3), "A-C:1-3")
+  expect_equal(wells_text("B", 4), "B4")
+  expect_equal(parse_wells(box_text(p, 0.6, 2.4, -2.4, -0.6), p), c("A1", "A2", "B1", "B2"))
 })
 
-test_that("assign and series fills", {
-  p <- add_variable(blank_plate(24), "sample")
-  expect_error(add_variable(p, "sample"))
-  expect_error(add_variable(p, "1bad"))
-  p <- assign_value(p, c("A1", "B1"), "sample", "NTC")
-  expect_equal(p$sample[p$well %in% c("A1", "B1")], c("NTC", "NTC"))
-  p <- assign_value(p, "A1", "sample", "")
-  expect_true(is.na(p$sample[p$well == "A1"]))
+test_that("fills with repeats and directions", {
+  p <- blank_plate(24)
+  expect_error(fill_series(p, "A1", "1bad", "x"))
+  expect_error(fill_series(p, "A1", "well", "x"))
+  w <- parse_wells("A-B:1-3", p)                     # A1 A2 A3 B1 B2 B3
+  get <- function(q) q$sample[match(w, q$well)]
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"))), c("x", "y", "z", "x", "y", "z"))
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "down")), c("x", "z", "y", "y", "x", "z"))
+  # same value along each row: repeat = number of columns
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y"), "across", each = 3)), c("x", "x", "x", "y", "y", "y"))
+  # same value down each column: direction down, repeat = number of rows
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "down", each = 2)), c("x", "y", "z", "x", "y", "z"))
+  expect_true(all(is.na(fill_series(p, w, "sample", "x")$sample[!p$well %in% w])))
+  expect_error(fill_series(p, w, "sample", c(" ", "")))
+})
 
-  w <- parse_wells("A1:B3", p)                       # 2 rows x 3 cols
-  get <- function(q) q$sample[match(w, q$well)]      # A1 A2 A3 B1 B2 B3
-  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "across", each = 1)),
-               c("x", "y", "z", "x", "y", "z"))
-  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "down")),
-               c("x", "z", "y", "y", "x", "z"))
-  expect_equal(get(fill_series(p, w, "sample", c("x", "y"), "row")),
-               c("x", "x", "x", "y", "y", "y"))
-  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "column")),
-               c("x", "y", "z", "x", "y", "z"))
-  # replicates: 3 technical reps across each row
-  expect_equal(get(fill_series(p, w, "sample", c("S1", "S2"), "across", each = 3)),
-               c("S1", "S1", "S1", "S2", "S2", "S2"))
-  expect_error(fill_series(p, w, "sample", c(" ", ""), "across"))
+test_that("build_plate applies assignments in order and reports bad ones", {
+  rules <- rbind(empty_rules(),
+    data.frame(variable = "sample", values = "S1, S2", each = 3, wells = "A-B:1-3", by = "across"),
+    data.frame(variable = "sample", values = "NTC", each = 1, wells = "B3", by = "across"),
+    data.frame(variable = "target", values = "ACT1", each = 1, wells = "D:20", by = "across"))
+  r <- build_plate(blank_plate(24), rules)
+  expect_equal(r$plate$sample[1:9], c("S1", "S1", "S1", NA, NA, NA, "S2", "S2", "NTC"))
+  expect_length(r$errors, 1)                         # D20 is not on a 24-well plate
+  expect_match(r$errors, "^#3")
+  expect_false("target" %in% names(r$plate))
 })
 
 test_that("CSV export/import round trip, and tidyqpcr compatibility", {
-  p <- add_variable(add_variable(blank_plate(384), "target"), "dilution")
-  p <- fill_series(p, parse_wells("A1:P24", p), "target", c("ACT1", "PGK1"), "row")
-  p <- fill_series(p, parse_wells("1, 2, 5", p), "dilution", c("1", "10", "100"), "down")
+  p <- blank_plate(384)
+  p <- fill_series(p, parse_wells("A-P", p), "target", c("ACT1", "PGK1"), each = 24)
+  p <- fill_series(p, parse_wells(":1-2, :5", p), "dilution", c("1", "10", "100"), "down")
   f <- tempfile(fileext = ".csv")
   write_layout(p, f)
   r <- read_layout(f)
@@ -69,10 +84,9 @@ test_that("CSV export/import round trip, and tidyqpcr compatibility", {
   }
 })
 
-test_that("plot selection helpers map plot coordinates to wells", {
+test_that("plot click maps to wells", {
   p <- blank_plate(96)
   expect_equal(nearest_well(p, 3.1, -2.2), "B3")
   expect_length(nearest_well(p, 3.5, -2.5), 0)
-  expect_equal(wells_in_box(p, 0.6, 2.4, -2.4, -0.6), c("A1", "A2", "B1", "B2"))
-  expect_s3_class(plot_plate(add_variable(p, "s"), "s", "s", "A1"), "ggplot")
+  expect_s3_class(plot_plate(fill_series(p, "A1", "s", "x"), "s", "s", "A1"), "ggplot")
 })

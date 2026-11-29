@@ -23,75 +23,94 @@ blank_plate <- function(n_wells) {
 
 variable_names <- function(plate) setdiff(names(plate), c("well", "well_row", "well_col"))
 
-add_variable <- function(plate, name) {
-  name <- trimws(name)
-  if (!nzchar(name) || !grepl("^[A-Za-z][A-Za-z0-9_.]*$", name))
-    stop("Variable names must start with a letter and use only letters, numbers, _ or .")
-  if (name %in% names(plate)) stop("'", name, "' already exists.")
-  plate[[name]] <- NA_character_
-  plate
+check_var_name <- function(name) {
+  if (!grepl("^[A-Za-z][A-Za-z0-9_.]*$", name))
+    stop("Variable names must start with a letter and use only letters, numbers, _ or . ('", name, "')")
+  if (name %in% c("well", "well_row", "well_col")) stop("'", name, "' is reserved.")
+  name
 }
 
-# Parse "A1, B3:C5, D" style text into well ids: "B3:C5" is a rectangle,
-# a bare letter is a whole row, a bare number a whole column.
+# Turn well text into well ids (in plate order). Pieces are separated by
+# commas, semicolons or spaces; each piece can be:
+#   A1          one well
+#   A1-3        row A, columns 1 to 3
+#   A:1-3       same, written row:columns;  A-C:1-3 = rows A to C, columns 1 to 3
+#   A-C:5       rows A to C, column 5
+#   A  or  A-C  whole row(s)
+#   :5 or :1-3  whole column(s)
+#   A1:C3       block from corner A1 to corner C3 (A1-C3 also works)
 parse_wells <- function(text, plate) {
-  parts <- trimws(unlist(strsplit(toupper(text), "[,; ]+")))
+  t <- gsub("\\s*([-:])\\s*", "\\1", toupper(text))   # allow "A - C : 1 - 3"
+  parts <- unlist(strsplit(t, "[,; ]+"))
   parts <- parts[nzchar(parts)]
-  rows <- unique(plate$well_row)
+  if (!length(parts)) stop("Type some wells, e.g. A1, A1-3 or A-C:1-3")
+  rows <- unique(plate$well_row); ncol <- max(plate$well_col)
+  span <- function(x, all) {            # "A-C" / "1-3" / "" -> vector
+    if (!nzchar(x)) return(all)
+    e <- strsplit(x, "-")[[1]]
+    if (is.character(all)) { i <- match(e, all); if (anyNA(i)) stop("Row not on this plate: '", x, "'"); all[i[1]:i[length(i)]] }
+    else { i <- as.integer(e); if (any(i > max(all))) stop("Column not on this plate: '", x, "'"); i[1]:i[length(i)] }
+  }
   out <- character()
   for (p in parts) {
-    if (grepl("^[A-Z]+$", p)) {
-      out <- c(out, plate$well[plate$well_row == p])
-    } else if (grepl("^[0-9]+$", p)) {
-      out <- c(out, plate$well[plate$well_col == as.integer(p)])
-    } else if (grepl("^[A-Z][0-9]+:[A-Z][0-9]+$", p)) {
-      ends <- strsplit(p, ":")[[1]]
-      r <- match(substr(ends, 1, 1), rows)
-      cl <- as.integer(substring(ends, 2))
-      if (anyNA(r)) stop("Unknown row in '", p, "'")
-      out <- c(out, plate$well[match(plate$well_row, rows) >= min(r) & match(plate$well_row, rows) <= max(r) &
-                                 plate$well_col >= min(cl) & plate$well_col <= max(cl)])
-    } else if (p %in% plate$well) {
-      out <- c(out, p)
-    } else {
-      stop("Not a well on this plate: '", p, "'")
-    }
+    m <- regmatches(p, regexec("^([A-Z](?:-[A-Z])?)?:?([0-9]+(?:-[0-9]+)?)?$", p, perl = TRUE))[[1]]
+    if (grepl("^[A-Z][0-9]+[:-][A-Z][0-9]+$", p)) {     # corner to corner
+      e <- strsplit(p, "[:-]")[[1]]
+      r <- span(paste(substr(e, 1, 1), collapse = "-"), rows)
+      cl <- span(paste(substring(e, 2), collapse = "-"), seq_len(ncol))
+    } else if (length(m) && nzchar(p) && p != ":") {
+      if (grepl("^[0-9]", p)) stop("Start columns with ':' (e.g. :5) or give a row (e.g. A5): '", p, "'")
+      r <- span(m[2], rows)
+      cl <- span(m[3], seq_len(ncol))
+    } else stop("Could not read '", p, "'. Use e.g. A1, A1-3, A-C:1-3, B or :5")
+    out <- c(out, plate$well[plate$well_row %in% r & plate$well_col %in% cl])
   }
   plate$well[plate$well %in% out]
 }
 
-# Set one value in every listed well.
-assign_value <- function(plate, wells, var, value) {
-  if (!var %in% variable_names(plate)) stop("Unknown variable: ", var)
-  plate[[var]][plate$well %in% wells] <- if (nzchar(value)) value else NA_character_
-  plate
+# Compact text for a rectangle of wells, used when the mouse selects a block.
+wells_text <- function(rows, cols) {
+  r <- if (length(rows) > 1) paste0(rows[1], "-", rows[length(rows)]) else rows
+  cl <- if (length(cols) > 1) paste0(cols[1], "-", cols[length(cols)]) else cols
+  if (length(rows) == 1 && length(cols) == 1) paste0(r, cl) else paste0(r, ":", cl)
 }
 
-# Fill a series of values over the selected wells.
-#   by = "across": well by well, left to right then next row
-#   by = "down":   well by well, top to bottom then next column
-#   by = "row":    every well in a row gets the same value, next row next value
-#   by = "column": every well in a column gets the same value
-# each = how many consecutive wells/rows/columns repeat a value (replicates).
-# Values recycle if there are more targets than values.
-fill_series <- function(plate, wells, var, values, by = c("across", "down", "row", "column"), each = 1) {
+# Put values into wells. Values are used in order, each repeated `each`
+# times (replicates), going across rows (A1, A2, ...) or down columns
+# (A1, B1, ...); the list starts again from the top if wells remain.
+# The variable column is created if it does not exist yet.
+fill_series <- function(plate, wells, var, values, by = c("across", "down"), each = 1) {
   by <- match.arg(by)
-  if (!var %in% variable_names(plate)) stop("Unknown variable: ", var)
+  var <- check_var_name(trimws(var))
   values <- trimws(values)
   values <- values[nzchar(values)]
   if (!length(values)) stop("Give at least one value.")
+  if (!var %in% names(plate)) plate[[var]] <- NA_character_
   idx <- which(plate$well %in% wells)
   if (!length(idx)) return(plate)
-  r <- match(plate$well_row[idx], LETTERS)
-  cl <- plate$well_col[idx]
-  key <- switch(by,
-    across = order(order(r, cl)),
-    down   = order(order(cl, r)),
-    row    = match(r, sort(unique(r))),
-    column = match(cl, sort(unique(cl))))
-  plate[[var]][idx] <- rep(values, each = each, length.out = max(key))[key]
+  r <- match(plate$well_row[idx], LETTERS); cl <- plate$well_col[idx]
+  pos <- if (by == "across") order(order(r, cl)) else order(order(cl, r))
+  plate[[var]][idx] <- rep(values, each = each, length.out = length(idx))[pos]
   plate
 }
+
+# An assignment = one row of: variable, values ("a, b, c"), each, wells, by.
+# The plate is the base plate with every assignment applied in order; ones
+# that fail are skipped and their error is returned alongside.
+build_plate <- function(base, rules) {
+  errors <- character()
+  for (i in seq_len(nrow(rules))) {
+    x <- rules[i, ]
+    res <- tryCatch(fill_series(base, parse_wells(x$wells, base), x$variable,
+                                strsplit(x$values, ",")[[1]], x$by, x$each),
+                    error = function(e) { errors[[length(errors) + 1]] <<- paste0("#", i, ": ", conditionMessage(e)); NULL })
+    if (!is.null(res)) base <- res
+  }
+  list(plate = base, errors = errors)
+}
+
+empty_rules <- function() data.frame(variable = character(), values = character(), each = integer(),
+                                     wells = character(), by = character(), stringsAsFactors = FALSE)
 
 write_layout <- function(plate, file) utils::write.csv(plate, file, row.names = FALSE, na = "")
 
@@ -151,10 +170,12 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
   g
 }
 
-# Wells whose centres fall inside a plot brush (plot coordinates, see plot_plate) (xmin/xmax/ymin/ymax).
-wells_in_box <- function(plate, xmin, xmax, ymin, ymax) {
-  y <- -match(plate$well_row, LETTERS)
-  plate$well[plate$well_col >= xmin & plate$well_col <= xmax & y >= ymin & y <= ymax]
+# Wells text for a mouse-drawn box (plot coordinates, see plot_plate), or "".
+box_text <- function(plate, xmin, xmax, ymin, ymax) {
+  rows <- unique(plate$well_row)
+  r <- rows[seq_along(rows) >= -ymax - 0.5 & seq_along(rows) <= -ymin + 0.5]
+  cl <- seq_len(max(plate$well_col)); cl <- cl[cl >= xmin - 0.5 & cl <= xmax + 0.5]
+  if (!length(r) || !length(cl)) "" else wells_text(r, cl)
 }
 
 nearest_well <- function(plate, x, y) {
