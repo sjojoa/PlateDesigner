@@ -97,7 +97,11 @@ server <- function(input, output, session) {
   observeEvent(size_choice(), {
     b <- tryCatch(new_blank(), error = function(e) e)
     if (inherits(b, "error")) return(showNotification(conditionMessage(b), type = "error"))
-    if (!identical(plate_shape(b), plate_shape(base()))) base(b)
+    if (identical(plate_shape(b), plate_shape(base()))) return()
+    old <- base(); new <- resize_plate(old, b)   # keep imported values on the new size
+    lost <- sum(!is.na(as.matrix(old[!old$well %in% new$well, variable_names(old), drop = FALSE])))
+    if (lost) showNotification(paste(lost, if (lost == 1) "imported value was" else "imported values were", "outside the new plate and dropped."), type = "warning")
+    base(new)
   }, ignoreInit = TRUE)
   # Switching to Custom starts from the current plate's shape.
   observeEvent(input$n_wells, if (input$n_wells == "custom") {

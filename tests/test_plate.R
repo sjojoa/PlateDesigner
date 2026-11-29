@@ -156,3 +156,39 @@ test_that("values understand ranges and seq()", {
          data.frame(variable = "dil", values = "seq(1, 3)", each = "2", wells = "A", by = "across")))
   expect_equal(r$plate$dil[1:6], c("1", "1", "2", "2", "3", "3"))
 })
+
+test_that("audit fixes", {
+  # 1: plate-order colours; legend hidden when there are many values
+  p <- fill_series(blank_plate(96), parse_wells("A-H", blank_plate(96)), "sample", parse_values("S(1-96)"))
+  b <- ggplot2::ggplot_build(plot_plate(p, "sample", "sample"))
+  expect_equal(levels(b$plot$data$.pfill)[1:3], c("S1", "S2", "S3"))
+  has_legend <- function(g) { g <- ggplot2::ggplotGrob(g)
+    any(grepl("guide-box", g$layout$name) & !vapply(g$grobs, inherits, logical(1), "zeroGrob")) }
+  expect_false(has_legend(plot_plate(p, "sample")))
+  q <- fill_series(blank_plate(6), c("A1", "A2", "A3"), "s", c("a", "b", "c"))
+  expect_true(has_legend(plot_plate(q, "s")))
+  # 2: apostrophes stay text; leading quotes still quote
+  expect_equal(parse_values("5' primer, 3' UTR"), c("5' primer", "3' UTR"))
+  expect_equal(parse_values("Pat's sample"), "Pat's sample")
+  expect_equal(parse_values("'a, b', c"), c("a, b", "c"))
+  # 3: resizing keeps values by well name and drops wells that no longer exist
+  old <- fill_series(blank_plate(96), c("A1", "H12"), "s", c("x", "y"))
+  big <- resize_plate(old, blank_plate(384))
+  expect_equal(big$s[match(c("A1", "H12", "P24"), big$well)], c("x", "y", NA))
+  small <- resize_plate(old, blank_plate(6))
+  expect_equal(sum(!is.na(small$s)), 1)
+  # 4: variables named like plot helpers still plot correctly
+  for (v in c("x", "y", "fill", "lab", "sel")) {
+    p <- fill_series(blank_plate(6), c("A1", "A2", "A3"), v, c("ctrl", "ctrl", "drug"))
+    d <- ggplot2::ggplot_build(plot_plate(p, v, v))$data
+    expect_equal(d[[3]]$label[1:3], c("ctrl", "ctrl", "drug"))
+  }
+  # 5: column 0 is an error
+  expect_error(parse_wells("A0", blank_plate(96)), "Column not on this plate")
+  expect_error(parse_wells(":0", blank_plate(96)))
+  # 6: repeats must be whole numbers
+  expect_error(fill_series(blank_plate(6), "A1", "s", "x", each = 2.5), "whole numbers")
+  # 7: header-only CSV
+  f <- tempfile(fileext = ".csv"); writeLines("well,sample", f)
+  expect_error(read_layout(f), "no wells")
+})

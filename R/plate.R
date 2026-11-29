@@ -61,7 +61,7 @@ parse_wells <- function(text, plate) {
     if (!nzchar(x)) return(all)
     e <- strsplit(x, "-")[[1]]
     if (is.character(all)) { i <- match(e, all); if (anyNA(i)) stop("Row not on this plate: '", x, "'"); all[i[1]:i[length(i)]] }
-    else { i <- as.integer(e); if (any(i > max(all))) stop("Column not on this plate: '", x, "'"); i[1]:i[length(i)] }
+    else { i <- as.integer(e); if (any(i < 1 | i > max(all))) stop("Column not on this plate: '", x, "'"); i[1]:i[length(i)] }
   }
   out <- character()
   for (p in parts) {
@@ -94,13 +94,14 @@ parse_values <- function(text) {
   out
 }
 
-# Split on commas that are outside brackets and quotes.
+# Split on commas that are outside brackets and quotes. A quote only counts
+# when it starts a value.
 split_top <- function(text) {
   chars <- strsplit(text, "")[[1]]
   pieces <- character(); cur <- ""; depth <- 0; quote <- ""
   for (ch in chars) {
     if (nzchar(quote)) { if (ch == quote) quote <- "" }
-    else if (ch %in% c('"', "'")) quote <- ch
+    else if (ch %in% c('"', "'") && !nzchar(trimws(cur))) quote <- ch   # only a value's first character opens a quote, so 5' and Pat's stay text
     else if (ch == "(") depth <- depth + 1
     else if (ch == ")") depth <- max(0, depth - 1)
     else if (ch == "," && depth == 0) { pieces <- c(pieces, cur); cur <- ""; next }
@@ -168,8 +169,8 @@ fill_series <- function(plate, wells, var, values, by = c("across", "down"), eac
   if (!length(idx)) return(plate)
   r <- match(plate$well_row[idx], ROW_LABELS); cl <- plate$well_col[idx]
   pos <- if (by == "across") order(order(r, cl)) else order(order(cl, r))
-  each <- suppressWarnings(as.integer(each))
-  if (!length(each) || anyNA(each) || any(each < 1)) stop("Repeats must be whole numbers of 1 or more.")
+  each <- suppressWarnings(as.numeric(each))
+  if (!length(each) || anyNA(each) || any(each < 1 | each != round(each))) stop("Repeats must be whole numbers of 1 or more.")
   if (!length(each) %in% c(1, length(values)))
     stop("Give one repeat number per value (", length(values), " values, ", length(each), " repeat numbers).")
   plate[[var]][idx] <- rep_len(rep(values, times = rep_len(each, length(values))), length(idx))[pos]
@@ -195,12 +196,20 @@ build_plate <- function(base, rules) {
 empty_rules <- function() data.frame(variable = character(), values = character(), each = character(),
                                      wells = character(), by = character(), stringsAsFactors = FALSE)
 
+# Move a plate's variables onto a plate of another size, matching by well
+# name; wells that no longer exist are dropped.
+resize_plate <- function(old, new) {
+  for (v in variable_names(old)) new[[v]] <- old[[v]][match(new$well, old$well)]
+  new
+}
+
 write_layout <- function(plate, file) utils::write.csv(plate, file, row.names = FALSE, na = "")
 
 # Read a layout CSV and return list(plate, format), format = "96" etc. or "custom". Every variable becomes
 # text; missing wells are added back as empty so the plate is complete.
 read_layout <- function(file) {
   x <- utils::read.csv(file, colClasses = "character", na.strings = "", check.names = FALSE)
+  if (!nrow(x)) stop("The CSV has no wells.")
   if (!all(c("well_row", "well_col") %in% names(x))) {
     if (!"well" %in% names(x)) stop("CSV needs a 'well' column or 'well_row' and 'well_col' columns.")
     x$well_row <- sub("[0-9]+$", "", toupper(x$well))
@@ -230,40 +239,44 @@ read_layout <- function(file) {
 # well_in = printed width of one well in inches; text is sized to fit it
 # unless label_pt (well text size in points) is given.
 plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selected = character(),
-                       title = NULL, well_in = 0.5, label_pt = NA) {
+                       well_in = 0.5, label_pt = NA) {
   nr <- length(unique(plate$well_row)); nc <- max(plate$well_col)
+  # Helper columns start with "." so they never clash with a variable's name.
   df <- plate
-  df$x <- df$well_col
-  df$y <- -match(df$well_row, ROW_LABELS)
-  df$sel <- df$well %in% selected
-  has_fill <- !is.null(fill_var) && fill_var %in% names(df)
-  df$fill <- if (has_fill) df[[fill_var]] else NA
-  label_vars <- intersect(label_vars, names(df))
-  df$lab <- if (length(label_vars)) {
+  df$.px <- df$well_col
+  df$.py <- -match(df$well_row, ROW_LABELS)
+  df$.psel <- df$well %in% selected
+  has_fill <- !is.null(fill_var) && fill_var %in% variable_names(plate)
+  # Colours in plate order (S1, S2, ... S10), not alphabetical (S1, S10, S2).
+  df$.pfill <- if (has_fill) factor(df[[fill_var]], levels = unique(stats::na.omit(df[[fill_var]]))) else NA
+  label_vars <- intersect(label_vars, variable_names(plate))
+  df$.plab <- if (length(label_vars)) {
     apply(df[label_vars], 1, function(v) paste(v[!is.na(v) & nzchar(v)], collapse = "\n"))
   } else ""
   # Fit the longest label line across ~75% of the well and all lines down it
   # (a character is ~0.6 of the font size wide). Sizes in mm, axis text in pt.
   well_mm <- well_in * 25.4
-  lines <- strsplit(df$lab[nzchar(df$lab)], "\n")
+  lines <- strsplit(df$.plab[nzchar(df$.plab)], "\n")
   max_chars <- max(1, nchar(unlist(lines))); max_lines <- max(1, lengths(lines))
   size <- max(0.5, min(0.75 * well_mm / (0.6 * max_chars), 0.8 * well_mm / max_lines, 6))
   if (isTRUE(label_pt > 0)) size <- label_pt / ggplot2::.pt
   axis_pt <- max(5, min(well_mm * 1.2, 18))
-  g <- ggplot2::ggplot(df, ggplot2::aes(x, y)) +
-    ggplot2::geom_tile(ggplot2::aes(fill = fill), colour = "grey60", width = 0.95, height = 0.95) +
-    ggplot2::geom_tile(data = df[df$sel, ], fill = NA, colour = "black", linewidth = 1.2,
+  g <- ggplot2::ggplot(df, ggplot2::aes(.px, .py)) +
+    ggplot2::geom_tile(ggplot2::aes(fill = .pfill), colour = "grey60", width = 0.95, height = 0.95) +
+    ggplot2::geom_tile(data = df[df$.psel, ], fill = NA, colour = "black", linewidth = 1.2,
                        width = 0.95, height = 0.95) +
-    ggplot2::geom_text(ggplot2::aes(label = lab), size = size, lineheight = 0.85) +
+    ggplot2::geom_text(ggplot2::aes(label = .plab), size = size, lineheight = 0.85) +
     ggplot2::scale_x_continuous(breaks = seq_len(nc), position = "top", expand = c(0, 0.1)) +
     ggplot2::scale_y_continuous(breaks = -seq_len(nr), labels = ROW_LABELS[seq_len(nr)], expand = c(0, 0.1)) +
     ggplot2::coord_equal() +
-    ggplot2::labs(x = NULL, y = NULL, fill = if (has_fill) fill_var else NULL, title = title) +
+    ggplot2::labs(x = NULL, y = NULL, fill = if (has_fill) fill_var else NULL) +
     ggplot2::theme_minimal(base_size = max(10, axis_pt)) +
     ggplot2::theme(panel.grid = ggplot2::element_blank(), legend.position = "bottom",
                    axis.text = ggplot2::element_text(size = axis_pt))
   if (!has_fill) g <- g + ggplot2::scale_fill_manual(values = "white", na.value = "white", guide = "none")
-  else g <- g + ggplot2::scale_fill_discrete(na.value = "white", na.translate = FALSE)
+  # With many values the legend would bury the plate; the well labels show them instead.
+  else g <- g + ggplot2::scale_fill_discrete(na.value = "white", na.translate = FALSE,
+                                             guide = if (nlevels(df$.pfill) > 12) "none" else "legend")
   g
 }
 
