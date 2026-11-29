@@ -4,7 +4,6 @@
 library(shiny)
 library(bslib)
 
-well_help <- "A1, A2 · A1-3 (row A, columns 1-3) · A-C:1-3 (rows A-C, columns 1-3) · B (whole row) · :5 (whole column)"
 
 # A label with a "?" that opens a help box when clicked (or focused + Enter).
 help_label <- function(text, help) tagList(text, " ", popover(
@@ -12,14 +11,24 @@ help_label <- function(text, help) tagList(text, " ", popover(
             class = "badge rounded-pill text-bg-secondary", style = "cursor: pointer;"),
   help, title = text, placement = "right"))
 
-values_help <- local({
-  ex <- list(c("S1, S2, NTC", "plain text"), c("1-4", "1, 2, 3, 4"),
-             c("seq(1, 10, by = 3)", "1, 4, 7, 10"), c("S(1-3)", "S1, S2, S3"),
-             c("S(1-2)_(1-2)", "S1_1, S1_2, S2_1, S2_2"), c('"S(1-2)"', "S(1-2), kept as typed"))
+# Two-column help table: list of c(example, meaning).
+help_table <- function(ex, head = c("Type", "Gives"), ...) tagList(
   tags$table(class = "table table-sm small mb-0",
-    tags$thead(tags$tr(tags$th("Type"), tags$th("Gives"))),
-    tags$tbody(lapply(ex, function(e) tags$tr(tags$td(tags$code(e[1], style = "white-space: nowrap;")), tags$td(e[2])))))
-})
+    tags$thead(tags$tr(tags$th(head[1]), tags$th(head[2]))),
+    tags$tbody(lapply(ex, function(e) tags$tr(tags$td(tags$code(e[1], style = "white-space: nowrap;")), tags$td(e[2]))))),
+  ...)
+
+values_help <- help_table(list(c("S1, S2, NTC", "plain text"), c("1-4", "1, 2, 3, 4"),
+             c("seq(1, 10, by = 3)", "1, 4, 7, 10"), c("S(1-3)", "S1, S2, S3"),
+             c("S(1-2)_(1-2)", "S1_1, S1_2, S2_1, S2_2"), c('"S(1-2)"', "S(1-2), kept as typed")))
+
+wells_help <- help_table(list(
+    c("A1, A2", "those wells"), c("A1-3", "row A, columns 1-3"), c("A-C:1-3", "rows A-C, columns 1-3"),
+    c("A:5, A-C:5", "row(s), column 5"), c("B, B-D", "whole row(s)"), c(":5, :1-3", "whole column(s)"),
+    c("A1:C3, A1-C3", "block from corner A1 to C3"), c("AA1-4", "two-letter rows on big plates (A-Z, then AA-AF)")),
+  head = c("Type", "Means"),
+  tags$p(class = "small mt-2 mb-1", "Mix them with commas, e.g. ", tags$code("A1-3, C, :12")),
+  tags$p(class = "small mb-0", tags$b("Mouse:"), " click a well to add or remove it; drag a box to select a block."))
 
 ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
@@ -43,8 +52,8 @@ ui <- page_sidebar(
       textInput("each_list", "Repeats per value (comma-separated, one per value)", placeholder = "e.g. 3, 2, 1")),
     radioButtons("by", "Fill direction", inline = TRUE,
                  c("Across rows (A1, A2...)" = "across", "Down columns (A1, B1...)" = "down")),
-    textInput("wells", "Wells", placeholder = "e.g. A-C:1-3"),
-    helpText(well_help, br(), "Or click a well / drag a box on the plate to fill this in."),
+    textInput("wells", help_label("Wells", wells_help), placeholder = "e.g. A-C:1-3"),
+    helpText("Or click / drag on the plate."),
     div(actionButton("add", "Add to plate", class = "btn-primary"), uiOutput("cancel_ui", inline = TRUE)),
     textOutput("preview"),
     hr(),
