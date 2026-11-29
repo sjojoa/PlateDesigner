@@ -1,5 +1,5 @@
 # PlateDesigner: point-and-click plate layouts, exported as tidyqpcr-style tables.
-# Run with: shiny::runApp("~/Documents/Scripts/PlateDesigner")
+# Run with: shiny::runApp("path/to/PlateDesigner")
 # (Shiny loads R/plate.R automatically.)
 library(shiny)
 library(bslib)
