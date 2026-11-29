@@ -6,6 +6,21 @@ library(bslib)
 
 well_help <- "A1, A2 · A1-3 (row A, columns 1-3) · A-C:1-3 (rows A-C, columns 1-3) · B (whole row) · :5 (whole column)"
 
+# A label with a "?" that opens a help box when clicked (or focused + Enter).
+help_label <- function(text, help) tagList(text, " ", popover(
+  tags$span("?", tabindex = "0", role = "button", `aria-label` = paste("Help:", text),
+            class = "badge rounded-pill text-bg-secondary", style = "cursor: pointer;"),
+  help, title = text, placement = "right"))
+
+values_help <- local({
+  ex <- list(c("S1, S2, NTC", "plain text"), c("1-4", "1, 2, 3, 4"),
+             c("seq(1, 10, by = 3)", "1, 4, 7, 10"), c("S(1-3)", "S1, S2, S3"),
+             c("S(1-2)_(1-2)", "S1_1, S1_2, S2_1, S2_2"), c('"S(1-2)"', "S(1-2), kept as typed"))
+  tags$table(class = "table table-sm small mb-0",
+    tags$thead(tags$tr(tags$th("Type"), tags$th("Gives"))),
+    tags$tbody(lapply(ex, function(e) tags$tr(tags$td(tags$code(e[1], style = "white-space: nowrap;")), tags$td(e[2])))))
+})
+
 ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
   sidebar = sidebar(width = 360,
@@ -19,7 +34,7 @@ ui <- page_sidebar(
     hr(),
     h6(textOutput("form_title", inline = TRUE)),
     textInput("variable", "Variable name", placeholder = "e.g. sample"),
-    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2  or  1-4  or  S(1-4)  or  seq(1, 10, by = 3)"),
+    textInput("values", help_label("Values (comma-separated)", values_help), placeholder = "e.g. S1, S2, S3"),
     div(class = "small text-muted", style = "margin-top: -0.75rem; margin-bottom: 0.75rem;", textOutput("values_preview")),
     checkboxInput("diff_each", "Different repeats per value", FALSE),
     conditionalPanel("!input.diff_each",
