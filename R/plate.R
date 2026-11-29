@@ -194,8 +194,9 @@ read_layout <- function(file) {
 
 # Draw the plate. x = column number, y = -row number (row A on top); plain
 # numeric axes so Shiny brush/click coordinates map straight onto wells.
+# well_in = printed width of one well in inches; text is sized to fit it.
 plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selected = character(),
-                       title = NULL) {
+                       title = NULL, well_in = 0.5) {
   nr <- length(unique(plate$well_row)); nc <- max(plate$well_col)
   df <- plate
   df$x <- df$well_col
@@ -207,7 +208,13 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
   df$lab <- if (length(label_vars)) {
     apply(df[label_vars], 1, function(v) paste(v[!is.na(v) & nzchar(v)], collapse = "\n"))
   } else ""
-  size <- 4.2 * min(1, 12 / nc)
+  # Fit the longest label line across ~75% of the well and all lines down it
+  # (a character is ~0.6 of the font size wide). Sizes in mm, axis text in pt.
+  well_mm <- well_in * 25.4
+  lines <- strsplit(df$lab[nzchar(df$lab)], "\n")
+  max_chars <- max(1, nchar(unlist(lines))); max_lines <- max(1, lengths(lines))
+  size <- max(0.5, min(0.75 * well_mm / (0.6 * max_chars), 0.8 * well_mm / max_lines, 6))
+  axis_pt <- max(5, min(well_mm * 1.2, 18))
   g <- ggplot2::ggplot(df, ggplot2::aes(x, y)) +
     ggplot2::geom_tile(ggplot2::aes(fill = fill), colour = "grey60", width = 0.95, height = 0.95) +
     ggplot2::geom_tile(data = df[df$sel, ], fill = NA, colour = "black", linewidth = 1.2,
@@ -217,9 +224,9 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
     ggplot2::scale_y_continuous(breaks = -seq_len(nr), labels = ROW_LABELS[seq_len(nr)], expand = c(0, 0.1)) +
     ggplot2::coord_equal() +
     ggplot2::labs(x = NULL, y = NULL, fill = if (has_fill) fill_var else NULL, title = title) +
-    ggplot2::theme_minimal(base_size = 14) +
+    ggplot2::theme_minimal(base_size = max(10, axis_pt)) +
     ggplot2::theme(panel.grid = ggplot2::element_blank(), legend.position = "bottom",
-                   axis.text = ggplot2::element_text(size = max(5, 11 * min(1, 24 / max(nc, 1.5 * nr)))))
+                   axis.text = ggplot2::element_text(size = axis_pt))
   if (!has_fill) g <- g + ggplot2::scale_fill_manual(values = "white", na.value = "white", guide = "none")
   else g <- g + ggplot2::scale_fill_discrete(na.value = "white", na.translate = FALSE)
   g

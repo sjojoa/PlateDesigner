@@ -192,8 +192,13 @@ server <- function(input, output, session) {
     if (length(e)) div(class = "text-danger", "Not applied after the plate size changed:", tags$ul(lapply(e, tags$li)))
   })
 
-  fig <- function(sel = character()) plot_plate(plate(), input$fill_var, input$label_vars, sel)
-  output$plate <- renderPlot({ redraw(); fig(if (inherits(typed(), "error")) character() else typed()) }, res = 96)
+  fig <- function(sel = character(), well_in) plot_plate(plate(), input$fill_var, input$label_vars, sel, well_in = well_in)
+  output$plate <- renderPlot({
+    redraw()
+    d <- plate_shape(plate())   # on screen: one well's share of the 520 px tall plot, at 96 px per inch
+    w <- min((session$clientData$output_plate_width %||% 800) / (d[["cols"]] + 1), 400 / (d[["rows"]] + 1)) / 96
+    fig(if (inherits(typed(), "error")) character() else typed(), w)
+  }, res = 96)
   output$rules <- DT::renderDT({ r <- rules(); rownames(r) <- NULL; r }, rownames = TRUE, selection = "single",
                                options = list(dom = "t", pageLength = 1000, ordering = FALSE))
   output$table <- DT::renderDT(plate(), rownames = FALSE, options = list(pageLength = 12, scrollX = TRUE))
@@ -202,12 +207,12 @@ server <- function(input, output, session) {
   output$dl_csv <- downloadHandler(stamp("csv"), function(file) write_layout(plate(), file))
   dims <- function() {   # ~1.1 inch per well, shrunk so big plates stay under 20 inches wide
     d <- plate_shape(plate()); f <- min(1, 20 / (1.1 * d[["cols"]] + 1))
-    c(w = f * (1.1 * d[["cols"]] + 1), h = f * (1.1 * d[["rows"]]) + 2)
+    c(w = f * (1.1 * d[["cols"]] + 1), h = f * (1.1 * d[["rows"]]) + 2, well = f * 1.1)
   }
   output$dl_png <- downloadHandler(stamp("png"), function(file)
-    ggplot2::ggsave(file, fig(), width = dims()[["w"]], height = dims()[["h"]], dpi = 200, bg = "white"))
+    ggplot2::ggsave(file, fig(well_in = dims()[["well"]]), width = dims()[["w"]], height = dims()[["h"]], dpi = 200, bg = "white"))
   output$dl_pdf <- downloadHandler(stamp("pdf"), function(file)
-    ggplot2::ggsave(file, fig(), width = dims()[["w"]], height = dims()[["h"]]))
+    ggplot2::ggsave(file, fig(well_in = dims()[["well"]]), width = dims()[["w"]], height = dims()[["h"]]))
 }
 
 shinyApp(ui, server)
