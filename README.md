@@ -24,7 +24,7 @@ If you move this folder or reinstall R, rebuild the launcher:
 Columns are `well`, `well_row`, `well_col`, then one per variable — the same names tidyqpcr uses:
 ```r
 layout <- read.csv("plate_layout.csv")
-tidyqpcr::display_plate_qpcr(layout)   # needs sample_id / target_id columns
+tidyqpcr::display_plate_qpcr(layout)   # needs variables named sample_id, target_id, prep_type
 dplyr::left_join(my_qpcr_data, layout, by = "well")
 ```
 
