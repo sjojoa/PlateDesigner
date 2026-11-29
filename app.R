@@ -10,16 +10,21 @@ ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
   sidebar = sidebar(width = 360,
     selectInput("n_wells", "Plate", names(PLATE_FORMATS), selected = "96"),
+    actionButton("clear", "Clear whole plate", class = "btn-sm btn-outline-danger"),
     hr(),
-    h6("Add an assignment"),
+    h6(textOutput("form_title", inline = TRUE)),
     textInput("variable", "Variable name", placeholder = "e.g. sample"),
     textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2, S3"),
-    numericInput("each", "Repeat each value (times)", 1, min = 1, step = 1),
+    checkboxInput("diff_each", "Different repeats per value", FALSE),
+    conditionalPanel("!input.diff_each",
+      numericInput("each", "Repeat each value (times)", 1, min = 1, step = 1)),
+    conditionalPanel("input.diff_each",
+      textInput("each_list", "Repeats per value (comma-separated, one per value)", placeholder = "e.g. 3, 2, 1")),
     radioButtons("by", "Fill direction", inline = TRUE,
                  c("Across rows (A1, A2...)" = "across", "Down columns (A1, B1...)" = "down")),
     textInput("wells", "Wells", placeholder = "e.g. A-C:1-3"),
     helpText(well_help, br(), "Or click a well / drag a box on the plate to fill this in."),
-    actionButton("add", "Add to plate", class = "btn-primary"),
+    div(actionButton("add", "Add to plate", class = "btn-primary"), uiOutput("cancel_ui", inline = TRUE)),
     textOutput("preview"),
     hr(),
     fileInput("import", "Import layout CSV", accept = ".csv"),
@@ -43,8 +48,8 @@ ui <- page_sidebar(
   ),
   card(card_header("Assignments (applied top to bottom; later ones overwrite earlier ones)"),
     DT::DTOutput("rules"),
-    div(actionButton("del", "Delete selected", class = "btn-sm"),
-        actionButton("clear", "Delete all", class = "btn-sm btn-outline-danger"))),
+    div(actionButton("edit", "Edit selected", class = "btn-sm"),
+        actionButton("del", "Delete selected", class = "btn-sm"))),
   card(card_header("Layout table"), DT::DTOutput("table"))
 )
 
@@ -66,20 +71,57 @@ server <- function(input, output, session) {
     else paste(length(w), "wells:", paste(head(w, 8), collapse = " "), if (length(w) > 8) "...")
   })
 
+  # Which assignment the form is editing (NULL = adding a new one).
+  editing <- reactiveVal(NULL)
+  stop_editing <- function() {
+    editing(NULL)
+    updateActionButton(session, "add", label = "Add to plate")
+  }
+  output$form_title <- renderText(if (is.null(editing())) "Add an assignment" else paste("Editing assignment", editing()))
+  output$cancel_ui <- renderUI(if (!is.null(editing())) actionButton("cancel_edit", "Cancel", class = "btn-sm"))
+  observeEvent(input$cancel_edit, stop_editing())
+
   observeEvent(input$add, {
+    each <- if (isTRUE(input$diff_each)) input$each_list else as.character(input$each %||% 1)
     r <- data.frame(variable = trimws(input$variable), values = input$values,
-                    each = max(1L, as.integer(input$each %||% 1)), wells = input$wells,
+                    each = gsub("\\s+", " ", trimws(each)), wells = input$wells,
                     by = input$by, stringsAsFactors = FALSE)
-    test <- build_plate(plate(), r)          # check before adding
-    if (length(test$errors)) return(showNotification(sub("^#1: ", "", test$errors), type = "error"))
-    rules(rbind(rules(), r))
+    new <- rules(); i <- editing() %||% (nrow(new) + 1)
+    new[i, ] <- r
+    err <- grep(paste0("^#", i, ": "), build_plate(base(), new)$errors, value = TRUE)   # check before saving
+    if (length(err)) return(showNotification(sub("^#[0-9]+: ", "", err), type = "error"))
+    rules(new)
+    stop_editing()
     updateTextInput(session, "wells", value = "")
+  })
+  observeEvent(input$edit, {
+    i <- input$rules_rows_selected
+    if (length(i) != 1) return(showNotification("Select one assignment to edit.", type = "warning"))
+    x <- rules()[i, ]
+    multi <- grepl(",", x$each)
+    updateTextInput(session, "variable", value = x$variable)
+    updateTextInput(session, "values", value = x$values)
+    updateCheckboxInput(session, "diff_each", value = multi)
+    if (multi) updateTextInput(session, "each_list", value = x$each)
+    else updateNumericInput(session, "each", value = as.integer(x$each))
+    updateRadioButtons(session, "by", selected = x$by)
+    updateTextInput(session, "wells", value = x$wells)
+    editing(i)
+    updateActionButton(session, "add", label = paste("Update assignment", i))
   })
   observeEvent(input$del, {
     i <- input$rules_rows_selected
-    if (length(i)) rules(rules()[-i, , drop = FALSE])
+    if (length(i)) { rules(rules()[-i, , drop = FALSE]); stop_editing() }
   })
-  observeEvent(input$clear, { rules(empty_rules()); base(blank_plate(as.integer(input$n_wells))) })
+  observeEvent(input$clear, showModal(modalDialog(
+    "This removes every assignment (and any imported layout). Download the CSV first if you want to keep it.",
+    title = "Clear the whole plate?",
+    footer = tagList(modalButton("Cancel"), actionButton("clear_ok", "Clear plate", class = "btn-danger")))))
+  observeEvent(input$clear_ok, {
+    removeModal(); stop_editing()
+    rules(empty_rules()); base(blank_plate(as.integer(input$n_wells)))
+    updateTextInput(session, "wells", value = "")
+  })
 
   redraw <- reactiveVal(0)
   # Mouse: a click toggles one well in the Wells box, a drag replaces it with
@@ -101,7 +143,7 @@ server <- function(input, output, session) {
   observeEvent(input$import, {
     r <- tryCatch(read_layout(input$import$datapath), error = function(e) e)
     if (inherits(r, "error")) return(showNotification(conditionMessage(r), type = "error"))
-    rules(empty_rules()); base(r$plate)
+    rules(empty_rules()); base(r$plate); stop_editing()
     updateSelectInput(session, "n_wells", selected = as.character(r$n_wells))
     showNotification(paste("Imported", input$import$name, "as a", r$n_wells, "well plate."))
   })
@@ -123,7 +165,7 @@ server <- function(input, output, session) {
 
   fig <- function(sel = character()) plot_plate(plate(), input$fill_var, input$label_vars, sel)
   output$plate <- renderPlot({ redraw(); fig(if (inherits(typed(), "error")) character() else typed()) }, res = 96)
-  output$rules <- DT::renderDT(rules(), rownames = TRUE, selection = "multiple",
+  output$rules <- DT::renderDT({ r <- rules(); rownames(r) <- NULL; r }, rownames = TRUE, selection = "multiple",
                                options = list(dom = "t", pageLength = 1000, ordering = FALSE))
   output$table <- DT::renderDT(plate(), rownames = FALSE, options = list(pageLength = 12, scrollX = TRUE))
 

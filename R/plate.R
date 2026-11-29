@@ -76,7 +76,7 @@ wells_text <- function(rows, cols) {
 }
 
 # Put values into wells. Values are used in order, each repeated `each`
-# times (replicates), going across rows (A1, A2, ...) or down columns
+# times (replicates; one number for all, or one number per value), going across rows (A1, A2, ...) or down columns
 # (A1, B1, ...); the list starts again from the top if wells remain.
 # The variable column is created if it does not exist yet.
 fill_series <- function(plate, wells, var, values, by = c("across", "down"), each = 1) {
@@ -90,11 +90,16 @@ fill_series <- function(plate, wells, var, values, by = c("across", "down"), eac
   if (!length(idx)) return(plate)
   r <- match(plate$well_row[idx], LETTERS); cl <- plate$well_col[idx]
   pos <- if (by == "across") order(order(r, cl)) else order(order(cl, r))
-  plate[[var]][idx] <- rep(values, each = each, length.out = length(idx))[pos]
+  each <- suppressWarnings(as.integer(each))
+  if (!length(each) || anyNA(each) || any(each < 1)) stop("Repeats must be whole numbers of 1 or more.")
+  if (!length(each) %in% c(1, length(values)))
+    stop("Give one repeat number per value (", length(values), " values, ", length(each), " repeat numbers).")
+  plate[[var]][idx] <- rep_len(rep(values, times = rep_len(each, length(values))), length(idx))[pos]
   plate
 }
 
-# An assignment = one row of: variable, values ("a, b, c"), each, wells, by.
+# An assignment = one row of: variable, values ("a, b, c"), each ("3" or
+# "3, 2, 1"), wells, by.
 # The plate is the base plate with every assignment applied in order; ones
 # that fail are skipped and their error is returned alongside.
 build_plate <- function(base, rules) {
@@ -102,14 +107,14 @@ build_plate <- function(base, rules) {
   for (i in seq_len(nrow(rules))) {
     x <- rules[i, ]
     res <- tryCatch(fill_series(base, parse_wells(x$wells, base), x$variable,
-                                strsplit(x$values, ",")[[1]], x$by, x$each),
+                                strsplit(x$values, ",")[[1]], x$by, strsplit(as.character(x$each), ",")[[1]]),
                     error = function(e) { errors[[length(errors) + 1]] <<- paste0("#", i, ": ", conditionMessage(e)); NULL })
     if (!is.null(res)) base <- res
   }
   list(plate = base, errors = errors)
 }
 
-empty_rules <- function() data.frame(variable = character(), values = character(), each = integer(),
+empty_rules <- function() data.frame(variable = character(), values = character(), each = character(),
                                      wells = character(), by = character(), stringsAsFactors = FALSE)
 
 write_layout <- function(plate, file) utils::write.csv(plate, file, row.names = FALSE, na = "")

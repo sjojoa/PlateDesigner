@@ -51,13 +51,19 @@ test_that("fills with repeats and directions", {
   expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), "down", each = 2)), c("x", "y", "z", "x", "y", "z"))
   expect_true(all(is.na(fill_series(p, w, "sample", "x")$sample[!p$well %in% w])))
   expect_error(fill_series(p, w, "sample", c(" ", "")))
+  # different repeats per value
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y", "z"), each = c(3, 2, 1))), c("x", "x", "x", "y", "y", "z"))
+  expect_equal(get(fill_series(p, w, "sample", c("x", "y"), each = c("1", "2"))), c("x", "y", "y", "x", "y", "y"))
+  expect_error(fill_series(p, w, "sample", c("x", "y", "z"), each = c(1, 2)), "one repeat number per value")
+  expect_error(fill_series(p, w, "sample", "x", each = 0))
+  expect_error(fill_series(p, w, "sample", "x", each = "two"))
 })
 
 test_that("build_plate applies assignments in order and reports bad ones", {
   rules <- rbind(empty_rules(),
-    data.frame(variable = "sample", values = "S1, S2", each = 3, wells = "A-B:1-3", by = "across"),
-    data.frame(variable = "sample", values = "NTC", each = 1, wells = "B3", by = "across"),
-    data.frame(variable = "target", values = "ACT1", each = 1, wells = "D:20", by = "across"))
+    data.frame(variable = "sample", values = "S1, S2", each = "3", wells = "A-B:1-3", by = "across"),
+    data.frame(variable = "sample", values = "NTC", each = "1", wells = "B3", by = "across"),
+    data.frame(variable = "target", values = "ACT1", each = "2, 1", wells = "D:20", by = "across"))
   r <- build_plate(blank_plate(24), rules)
   expect_equal(r$plate$sample[1:9], c("S1", "S1", "S1", NA, NA, NA, "S2", "S2", "NTC"))
   expect_length(r$errors, 1)                         # D20 is not on a 24-well plate
