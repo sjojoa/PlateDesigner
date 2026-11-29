@@ -80,6 +80,39 @@ parse_wells <- function(text, plate) {
   plate$well[plate$well %in% out]
 }
 
+# Turn the Values text into a vector of values. Comma-separated; each piece
+# can also be a whole-number range ("1-4" -> 1 2 3 4, "4-1" counts down) or
+# an R-style seq() with numbers only, e.g. seq(1, 4, by = 1),
+# seq(0, 1, length.out = 5). seq() is parsed here, never run as R code.
+parse_values <- function(text) {
+  # split on commas that are not inside brackets
+  chars <- strsplit(text, "")[[1]]
+  depth <- cumsum(chars == "(") - cumsum(chars == ")")
+  cut <- which(chars == "," & depth == 0)
+  pieces <- trimws(substring(text, c(1, cut + 1), c(cut - 1, nchar(text))))
+  pieces <- pieces[nzchar(pieces)]
+  out <- unlist(lapply(pieces, function(p) {
+    if (grepl("^-?[0-9]+ *- *-?[0-9]+$", p)) {
+      ends <- as.numeric(regmatches(p, regexec("^(-?[0-9]+) *- *(-?[0-9]+)$", p))[[1]][2:3])
+      if (abs(diff(ends)) >= 10000) stop("Range too long: '", p, "'")
+      as.character(ends[1]:ends[2])
+    } else if (grepl("^seq *\\(.*\\)$", p)) {
+      args <- trimws(strsplit(sub("^seq *\\((.*)\\)$", "\\1", p), ",")[[1]])
+      nm <- ifelse(grepl("=", args), trimws(sub("=.*", "", args)), "")
+      val <- suppressWarnings(as.numeric(trimws(sub(".*=", "", args))))
+      nm[nm == "length"] <- "length.out"
+      if (anyNA(val) || !all(nm %in% c("", "from", "to", "by", "length.out")))
+        stop("seq() takes numbers for from, to, by or length.out: '", p, "'")
+      x <- tryCatch(do.call(seq, setNames(as.list(val), nm)),
+                    error = function(e) stop("Could not use '", p, "': ", conditionMessage(e)))
+      if (length(x) > 10000) stop("seq() gives too many values: '", p, "'")
+      as.character(x)
+    } else p
+  }))
+  if (!length(out)) stop("Give at least one value.")
+  out
+}
+
 # Compact text for a rectangle of wells, used when the mouse selects a block.
 wells_text <- function(rows, cols) {
   r <- if (length(rows) > 1) paste0(rows[1], "-", rows[length(rows)]) else rows
@@ -119,7 +152,7 @@ build_plate <- function(base, rules) {
   for (i in seq_len(nrow(rules))) {
     x <- rules[i, ]
     res <- tryCatch(fill_series(base, parse_wells(x$wells, base), x$variable,
-                                strsplit(x$values, ",")[[1]], x$by, strsplit(as.character(x$each), ",")[[1]]),
+                                parse_values(x$values), x$by, strsplit(as.character(x$each), ",")[[1]]),
                     error = function(e) { errors[[length(errors) + 1]] <<- paste0("#", i, ": ", conditionMessage(e)); NULL })
     if (!is.null(res)) base <- res
   }

@@ -19,7 +19,8 @@ ui <- page_sidebar(
     hr(),
     h6(textOutput("form_title", inline = TRUE)),
     textInput("variable", "Variable name", placeholder = "e.g. sample"),
-    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2, S3"),
+    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2, S3  or  1-4  or  seq(1, 10, by = 3)"),
+    div(class = "small text-muted", style = "margin-top: -0.75rem; margin-bottom: 0.75rem;", textOutput("values_preview")),
     checkboxInput("diff_each", "Different repeats per value", FALSE),
     conditionalPanel("!input.diff_each",
       numericInput("each", "Repeat each value (times)", 1, min = 1, step = 1)),
@@ -51,10 +52,9 @@ ui <- page_sidebar(
       checkboxGroupInput("label_vars", "Show in wells", character(), inline = TRUE)),
     uiOutput("errors")
   ),
-  card(card_header("Assignments (applied top to bottom; later ones overwrite earlier ones)"),
+  card(card_header("Assignments: click one to edit it (applied top to bottom; later ones overwrite earlier ones)"),
     DT::DTOutput("rules"),
-    div(actionButton("edit", "Edit selected", class = "btn-sm"),
-        actionButton("del", "Delete selected", class = "btn-sm"))),
+    div(actionButton("del", "Delete selected", class = "btn-sm"))),
   card(card_header("Layout table"), DT::DTOutput("table"))
 )
 
@@ -93,6 +93,7 @@ server <- function(input, output, session) {
   editing <- reactiveVal(NULL)
   stop_editing <- function() {
     editing(NULL)
+    DT::selectRows(DT::dataTableProxy("rules"), NULL)
     updateActionButton(session, "add", label = "Add to plate")
   }
   output$form_title <- renderText(if (is.null(editing())) "Add an assignment" else paste("Editing assignment", editing()))
@@ -112,9 +113,16 @@ server <- function(input, output, session) {
     stop_editing()
     updateTextInput(session, "wells", value = "")
   })
-  observeEvent(input$edit, {
+  output$values_preview <- renderText({
+    if (!nzchar(trimws(input$values))) return("")
+    v <- tryCatch(parse_values(input$values), error = function(e) e)
+    if (inherits(v, "error")) conditionMessage(v)
+    else paste0(length(v), " value", if (length(v) > 1) "s", ": ", paste(head(v, 12), collapse = ", "), if (length(v) > 12) ", ...")
+  })
+  # Clicking an assignment loads it into the form; clicking it again cancels.
+  observeEvent(input$rules_rows_selected, ignoreNULL = FALSE, {
     i <- input$rules_rows_selected
-    if (length(i) != 1) return(showNotification("Select one assignment to edit.", type = "warning"))
+    if (!length(i)) { if (!is.null(editing())) stop_editing(); return() }
     x <- rules()[i, ]
     multi <- grepl(",", x$each)
     updateTextInput(session, "variable", value = x$variable)
@@ -186,7 +194,7 @@ server <- function(input, output, session) {
 
   fig <- function(sel = character()) plot_plate(plate(), input$fill_var, input$label_vars, sel)
   output$plate <- renderPlot({ redraw(); fig(if (inherits(typed(), "error")) character() else typed()) }, res = 96)
-  output$rules <- DT::renderDT({ r <- rules(); rownames(r) <- NULL; r }, rownames = TRUE, selection = "multiple",
+  output$rules <- DT::renderDT({ r <- rules(); rownames(r) <- NULL; r }, rownames = TRUE, selection = "single",
                                options = list(dom = "t", pageLength = 1000, ordering = FALSE))
   output$table <- DT::renderDT(plate(), rownames = FALSE, options = list(pageLength = 12, scrollX = TRUE))
 

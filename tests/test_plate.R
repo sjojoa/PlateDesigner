@@ -123,3 +123,23 @@ test_that("plot click maps to wells", {
   expect_length(nearest_well(p, 3.5, -2.5), 0)
   expect_s3_class(plot_plate(fill_series(p, "A1", "s", "x"), "s", "s", "A1"), "ggplot")
 })
+
+test_that("values understand ranges and seq()", {
+  expect_equal(parse_values("S1, S2 ,NTC"), c("S1", "S2", "NTC"))
+  expect_equal(parse_values("1-4"), c("1", "2", "3", "4"))
+  expect_equal(parse_values("4 - 2, x"), c("4", "3", "2", "x"))
+  expect_equal(parse_values("-1-1"), c("-1", "0", "1"))
+  expect_equal(parse_values("seq(1,4, by=1)"), c("1", "2", "3", "4"))
+  expect_equal(parse_values("seq(1, 4)"), c("1", "2", "3", "4"))
+  expect_equal(parse_values("seq(0, 1, length.out = 5)"), c("0", "0.25", "0.5", "0.75", "1"))
+  expect_equal(parse_values("seq(0.1, 0.3, by = 0.1)"), c("0.1", "0.2", "0.3"))
+  expect_equal(parse_values("NTC, seq(10, 30, by = 10), 1-2"), c("NTC", "10", "20", "30", "1", "2"))
+  expect_equal(parse_values("S1-2"), "S1-2")                 # not a number range: kept as text
+  expect_error(parse_values("seq(1, system('ls'))"), "numbers")
+  expect_error(parse_values("seq(1, 10, by = -1)"), "Could not use")
+  expect_error(parse_values("1-100000"), "too long")
+  expect_error(parse_values(" , "))
+  r <- build_plate(blank_plate(24), rbind(empty_rules(),
+         data.frame(variable = "dil", values = "seq(1, 3)", each = "2", wells = "A", by = "across")))
+  expect_equal(r$plate$dil[1:6], c("1", "1", "2", "2", "3", "3"))
+})

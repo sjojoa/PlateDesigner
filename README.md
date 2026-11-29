@@ -15,7 +15,9 @@ If you move this folder or reinstall R, rebuild the launcher:
    Rows go A-Z then AA, AB, ... (1536-well rows are A-AF). Changing size keeps your assignments.
 2. Fill in an **assignment** and click **Add to plate**:
    - **Variable name**, e.g. `sample`
-   - **Values**, comma-separated, e.g. `S1, S2, S3`
+   - **Values**, comma-separated, e.g. `S1, S2, S3`. Also understood, and mixable:
+     `1-4` (1, 2, 3, 4), `seq(1, 4, by = 1)`, `seq(0, 1, length.out = 5)`.
+     The line under the box shows the values it will use.
    - **Repeat each value**: 3 gives S1 S1 S1 S2 S2 S2 ... (replicates).
      Tick **Different repeats per value** to give one number per value instead,
      e.g. values `S1, S2, NTC` with repeats `3, 3, 2`.
@@ -35,8 +37,8 @@ If you move this folder or reinstall R, rebuild the launcher:
      Or click wells / drag a box on the plate to fill the Wells box in.
    If there are more wells than values, the values start again from the first.
 3. Assignments are listed under the plate and applied top to bottom (later ones win).
-   Select one and click **Edit selected** to load it back into the form, change it,
-   then **Update assignment** (or **Cancel**). **Delete selected** removes assignments.
+   Click one to load it back into the form, change it, then **Update assignment**
+   (click it again, or **Cancel**, to stop editing). **Delete selected** removes it.
    **Clear whole plate** (asks first) removes everything.
 4. **Colour by** and **Show in wells** control the picture.
 5. Download the layout CSV (and PNG/PDF). **Import layout CSV** to keep editing later.
