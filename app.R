@@ -19,7 +19,7 @@ ui <- page_sidebar(
     hr(),
     h6(textOutput("form_title", inline = TRUE)),
     textInput("variable", "Variable name", placeholder = "e.g. sample"),
-    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2, S3  or  1-4  or  seq(1, 10, by = 3)"),
+    textInput("values", "Values (comma-separated)", placeholder = "e.g. S1, S2  or  1-4  or  S(1-4)  or  seq(1, 10, by = 3)"),
     div(class = "small text-muted", style = "margin-top: -0.75rem; margin-bottom: 0.75rem;", textOutput("values_preview")),
     checkboxInput("diff_each", "Different repeats per value", FALSE),
     conditionalPanel("!input.diff_each",
@@ -49,7 +49,8 @@ ui <- page_sidebar(
                brush = brushOpts("plate_brush", delay = 100, resetOnNew = TRUE)),
     layout_columns(
       selectInput("fill_var", "Colour by", character()),
-      checkboxGroupInput("label_vars", "Show in wells", character(), inline = TRUE)),
+      checkboxGroupInput("label_vars", "Show in wells", character(), inline = TRUE),
+      numericInput("label_pt", "Well text size (pt, empty = fit to well)", NA, min = 1, max = 72, step = 1)),
     uiOutput("errors")
   ),
   card(card_header("Assignments: click one to edit it (applied top to bottom; later ones overwrite earlier ones)"),
@@ -192,7 +193,8 @@ server <- function(input, output, session) {
     if (length(e)) div(class = "text-danger", "Not applied after the plate size changed:", tags$ul(lapply(e, tags$li)))
   })
 
-  fig <- function(sel = character(), well_in) plot_plate(plate(), input$fill_var, input$label_vars, sel, well_in = well_in)
+  fig <- function(sel = character(), well_in) plot_plate(plate(), input$fill_var, input$label_vars, sel, well_in = well_in,
+                                                          label_pt = input$label_pt)
   output$plate <- renderPlot({
     redraw()
     d <- plate_shape(plate())   # on screen: one well's share of the 520 px tall plot, at 96 px per inch

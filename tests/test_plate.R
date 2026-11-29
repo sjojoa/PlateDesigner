@@ -139,6 +139,19 @@ test_that("values understand ranges and seq()", {
   expect_error(parse_values("seq(1, 10, by = -1)"), "Could not use")
   expect_error(parse_values("1-100000"), "too long")
   expect_error(parse_values(" , "))
+  # text + range, combinations, quotes
+  expect_equal(parse_values("S(1-2)"), c("S1", "S2"))
+  expect_equal(parse_values("S(1-3)_rep"), c("S1_rep", "S2_rep", "S3_rep"))
+  expect_equal(parse_values("S(1-2)_(1-2)"), c("S1_1", "S1_2", "S2_1", "S2_2"))
+  expect_equal(parse_values("Dil(seq(10, 30, by = 10))"), c("Dil10", "Dil20", "Dil30"))
+  expect_equal(parse_values('"S(1-2)", NTC'), c("S(1-2)", "NTC"))
+  expect_equal(parse_values("'1-4'"), "1-4")
+  expect_equal(parse_values('"a, b", c'), c("a, b", "c"))
+  expect_equal(parse_values("Ctrl (pos)"), "Ctrl (pos)")    # not a range: kept as text
+  expect_error(parse_values('"open'), "not closed")
+  p <- fill_series(blank_plate(6), "A1", "s", "Sample 1")
+  g <- plot_plate(p, "s", "s", label_pt = 20)
+  expect_equal(g$layers[[3]]$aes_params$size, 20 / ggplot2::.pt)
   r <- build_plate(blank_plate(24), rbind(empty_rules(),
          data.frame(variable = "dil", values = "seq(1, 3)", each = "2", wells = "A", by = "across")))
   expect_equal(r$plate$dil[1:6], c("1", "1", "2", "2", "3", "3"))

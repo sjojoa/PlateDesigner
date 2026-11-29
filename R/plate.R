@@ -81,36 +81,69 @@ parse_wells <- function(text, plate) {
 }
 
 # Turn the Values text into a vector of values. Comma-separated; each piece
-# can also be a whole-number range ("1-4" -> 1 2 3 4, "4-1" counts down) or
-# an R-style seq() with numbers only, e.g. seq(1, 4, by = 1),
-# seq(0, 1, length.out = 5). seq() is parsed here, never run as R code.
+# can be:
+#   1-4                 whole-number range -> 1 2 3 4 ("4-1" counts down)
+#   seq(1, 4, by = 1)   R-style seq() with numbers only (parsed, never run)
+#   S(1-3), S(seq(...)) text + range -> S1 S2 S3; several groups combine:
+#                       S(1-2)_(1-2) -> S1_1 S1_2 S2_1 S2_2
+#   "S(1-2)"            anything in quotes is kept exactly as typed
+#   anything else       kept as text
 parse_values <- function(text) {
-  # split on commas that are not inside brackets
-  chars <- strsplit(text, "")[[1]]
-  depth <- cumsum(chars == "(") - cumsum(chars == ")")
-  cut <- which(chars == "," & depth == 0)
-  pieces <- trimws(substring(text, c(1, cut + 1), c(cut - 1, nchar(text))))
-  pieces <- pieces[nzchar(pieces)]
-  out <- unlist(lapply(pieces, function(p) {
-    if (grepl("^-?[0-9]+ *- *-?[0-9]+$", p)) {
-      ends <- as.numeric(regmatches(p, regexec("^(-?[0-9]+) *- *(-?[0-9]+)$", p))[[1]][2:3])
-      if (abs(diff(ends)) >= 10000) stop("Range too long: '", p, "'")
-      as.character(ends[1]:ends[2])
-    } else if (grepl("^seq *\\(.*\\)$", p)) {
-      args <- trimws(strsplit(sub("^seq *\\((.*)\\)$", "\\1", p), ",")[[1]])
-      nm <- ifelse(grepl("=", args), trimws(sub("=.*", "", args)), "")
-      val <- suppressWarnings(as.numeric(trimws(sub(".*=", "", args))))
-      nm[nm == "length"] <- "length.out"
-      if (anyNA(val) || !all(nm %in% c("", "from", "to", "by", "length.out")))
-        stop("seq() takes numbers for from, to, by or length.out: '", p, "'")
-      x <- tryCatch(do.call(seq, setNames(as.list(val), nm)),
-                    error = function(e) stop("Could not use '", p, "': ", conditionMessage(e)))
-      if (length(x) > 10000) stop("seq() gives too many values: '", p, "'")
-      as.character(x)
-    } else p
-  }))
+  out <- unlist(lapply(split_top(text), expand_value))
   if (!length(out)) stop("Give at least one value.")
   out
+}
+
+# Split on commas that are outside brackets and quotes.
+split_top <- function(text) {
+  chars <- strsplit(text, "")[[1]]
+  pieces <- character(); cur <- ""; depth <- 0; quote <- ""
+  for (ch in chars) {
+    if (nzchar(quote)) { if (ch == quote) quote <- "" }
+    else if (ch %in% c('"', "'")) quote <- ch
+    else if (ch == "(") depth <- depth + 1
+    else if (ch == ")") depth <- max(0, depth - 1)
+    else if (ch == "," && depth == 0) { pieces <- c(pieces, cur); cur <- ""; next }
+    cur <- paste0(cur, ch)
+  }
+  if (nzchar(quote)) stop("A quote is not closed: ", text)
+  pieces <- trimws(c(pieces, cur))
+  pieces[nzchar(pieces)]
+}
+
+RANGE_RE <- "^(-?[0-9]+) *- *(-?[0-9]+)$"
+
+expand_value <- function(p) {
+  if (grepl('^".*"$|^\'.*\'$', p)) return(substr(p, 2, nchar(p) - 1))
+  if (grepl(RANGE_RE, p)) {
+    ends <- as.numeric(regmatches(p, regexec(RANGE_RE, p))[[1]][2:3])
+    if (abs(diff(ends)) >= 10000) stop("Range too long: '", p, "'")
+    return(as.character(ends[1]:ends[2]))
+  }
+  if (grepl("^seq *\\(.*\\)$", p)) return(expand_seq(p))
+  # text(range)rest: expand the first bracket group, then the rest, and combine
+  m <- regmatches(p, regexec("^([^()]*)\\((seq *\\([^()]*\\)|[^()]*)\\)(.*)$", p))[[1]]
+  if (length(m) && (grepl(RANGE_RE, trimws(m[3])) || grepl("^seq *\\(", m[3]))) {
+    inner <- expand_value(trimws(m[3]))
+    rest <- if (nzchar(m[4])) expand_value(m[4]) else ""
+    out <- paste0(m[2], rep(inner, each = length(rest)), rest)
+    if (length(out) > 10000) stop("Too many values from '", p, "'")
+    return(out)
+  }
+  p
+}
+
+expand_seq <- function(p) {
+  args <- trimws(strsplit(sub("^seq *\\((.*)\\)$", "\\1", p), ",")[[1]])
+  nm <- ifelse(grepl("=", args), trimws(sub("=.*", "", args)), "")
+  val <- suppressWarnings(as.numeric(trimws(sub(".*=", "", args))))
+  nm[nm == "length"] <- "length.out"
+  if (anyNA(val) || !all(nm %in% c("", "from", "to", "by", "length.out")))
+    stop("seq() takes numbers for from, to, by or length.out: '", p, "'")
+  x <- tryCatch(do.call(seq, setNames(as.list(val), nm)),
+                error = function(e) stop("Could not use '", p, "': ", conditionMessage(e)))
+  if (length(x) > 10000) stop("seq() gives too many values: '", p, "'")
+  as.character(x)
 }
 
 # Compact text for a rectangle of wells, used when the mouse selects a block.
@@ -194,9 +227,10 @@ read_layout <- function(file) {
 
 # Draw the plate. x = column number, y = -row number (row A on top); plain
 # numeric axes so Shiny brush/click coordinates map straight onto wells.
-# well_in = printed width of one well in inches; text is sized to fit it.
+# well_in = printed width of one well in inches; text is sized to fit it
+# unless label_pt (well text size in points) is given.
 plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selected = character(),
-                       title = NULL, well_in = 0.5) {
+                       title = NULL, well_in = 0.5, label_pt = NA) {
   nr <- length(unique(plate$well_row)); nc <- max(plate$well_col)
   df <- plate
   df$x <- df$well_col
@@ -214,6 +248,7 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
   lines <- strsplit(df$lab[nzchar(df$lab)], "\n")
   max_chars <- max(1, nchar(unlist(lines))); max_lines <- max(1, lengths(lines))
   size <- max(0.5, min(0.75 * well_mm / (0.6 * max_chars), 0.8 * well_mm / max_lines, 6))
+  if (isTRUE(label_pt > 0)) size <- label_pt / ggplot2::.pt
   axis_pt <- max(5, min(well_mm * 1.2, 18))
   g <- ggplot2::ggplot(df, ggplot2::aes(x, y)) +
     ggplot2::geom_tile(ggplot2::aes(fill = fill), colour = "grey60", width = 0.95, height = 0.95) +

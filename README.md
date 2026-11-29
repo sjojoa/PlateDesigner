@@ -16,7 +16,9 @@ If you move this folder or reinstall R, rebuild the launcher:
 2. Fill in an **assignment** and click **Add to plate**:
    - **Variable name**, e.g. `sample`
    - **Values**, comma-separated, e.g. `S1, S2, S3`. Also understood, and mixable:
-     `1-4` (1, 2, 3, 4), `seq(1, 4, by = 1)`, `seq(0, 1, length.out = 5)`.
+     `1-4` (1, 2, 3, 4), `seq(1, 4, by = 1)`, `seq(0, 1, length.out = 5)`,
+     `S(1-3)` (S1, S2, S3), `S(1-2)_(1-2)` (S1_1, S1_2, S2_1, S2_2), `Dil(seq(10, 30, by = 10))`.
+     Put a value in quotes to keep it exactly as typed: `"S(1-2)"`, `"1-4"`, `"a, b"`.
      The line under the box shows the values it will use.
    - **Repeat each value**: 3 gives S1 S1 S1 S2 S2 S2 ... (replicates).
      Tick **Different repeats per value** to give one number per value instead,
@@ -40,7 +42,8 @@ If you move this folder or reinstall R, rebuild the launcher:
    Click one to load it back into the form, change it, then **Update assignment**
    (click it again, or **Cancel**, to stop editing). **Delete selected** removes it.
    **Clear whole plate** (asks first) removes everything.
-4. **Colour by** and **Show in wells** control the picture.
+4. **Colour by** and **Show in wells** control the picture. Well text is sized to fit each
+   well; type a **Well text size** (pt) to set it yourself (used in PNG/PDF exports too).
 5. Download the layout CSV (and PNG/PDF). **Import layout CSV** to keep editing later.
 
 Tips: same value along each row = Across rows with Repeat = number of columns.
