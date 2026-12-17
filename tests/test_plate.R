@@ -212,3 +212,22 @@ test_that("colours", {
   d <- ggplot2::ggplot_build(plot_plate(p, "g", colours = c(empty = "#123456")))$data[[1]]
   expect_equal(d$fill[1:3], c(scales::hue_pal()(2)[1], "#123456", NA))
 })
+
+test_that("colours are saved in and read back from the CSV", {
+  p <- fill_series(blank_plate(6), c("A1", "A2", "A3", "B1"), "gRNA", c("SLC38A7", "empty", "gAAVS", "empty"))
+  p <- fill_series(p, "A1", "dose", "1")
+  f <- tempfile(fileext = ".csv")
+  write_layout(p, f, list(gRNA = c(empty = "#FFCC00", gAAVS = "#0000FF"), dose = character()))
+  x <- read.csv(f, colClasses = "character", na.strings = "")
+  expect_equal(x$gRNA_colour[1:4], c(NA, "#FFCC00", "#0000FF", "#FFCC00"))
+  expect_false("dose_colour" %in% names(x))          # no own colours -> no column
+  r <- read_layout(f)
+  expect_equal(r$plate, p)                            # colour column is not a variable
+  expect_equal(r$colours, list(gRNA = c(empty = "#FFCC00", gAAVS = "#0000FF")))
+  # empty colour column -> default colours; a non-HEX "_colour" column stays a variable
+  x$gRNA_colour <- NA; x$dose_colour <- c("red", rep(NA, 5)); write.csv(x, f, row.names = FALSE, na = "")
+  r <- read_layout(f)
+  expect_equal(r$colours, list(gRNA = setNames(character(), character())))
+  expect_true("dose_colour" %in% variable_names(r$plate))
+  expect_equal(fill_palette(c("SLC38A7", "empty"), r$colours$gRNA), fill_palette(c("SLC38A7", "empty")))
+})

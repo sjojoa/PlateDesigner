@@ -110,6 +110,11 @@ A2,A,2,ACT1,S1
 ...
 ```
 
+**Colours:** a variable with colours you picked gets an extra column `<variable>_colour`
+(e.g. `gRNA_colour`) holding each well's HEX code, blank where the default colour is used.
+Importing the CSV restores those colours; blank cells, or no colour column, get the default colours.
+A `_colour` column only counts as colours if it holds HEX codes and matches another column's name.
+
 Use it with tidyqpcr or any tidyverse code:
 
 ```r

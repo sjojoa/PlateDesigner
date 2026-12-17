@@ -203,9 +203,18 @@ resize_plate <- function(old, new) {
   new
 }
 
-write_layout <- function(plate, file) utils::write.csv(plate, file, row.names = FALSE, na = "")
+# Write the layout CSV. Each variable with colours of its own gets an extra
+# column "<variable>_colour": the HEX code of that well's value, or blank
+# for values that use the default colour.
+write_layout <- function(plate, file, colours = list()) {
+  for (v in intersect(names(colours), variable_names(plate))) {
+    if (length(colours[[v]])) plate[[paste0(v, "_colour")]] <- unname(colours[[v]][plate[[v]]])
+  }
+  utils::write.csv(plate, file, row.names = FALSE, na = "")
+}
 
-# Read a layout CSV and return list(plate, format), format = "96" etc. or "custom". Every variable becomes
+# Read a layout CSV and return list(plate, format, colours), format = "96"
+# etc. or "custom", colours as used by the app (see write_layout). Every variable becomes
 # text; missing wells are added back as empty so the plate is complete.
 read_layout <- function(file) {
   x <- utils::read.csv(file, colClasses = "character", na.strings = "", check.names = FALSE)
@@ -220,6 +229,15 @@ read_layout <- function(file) {
   if (anyNA(x$well_col) || !all(x$well_row %in% ROW_LABELS)) stop("Could not read well rows/columns.")
   nr <- max(match(x$well_row, ROW_LABELS)); nc <- max(x$well_col)
   x$well <- paste0(x$well_row, x$well_col)
+  # "<variable>_colour" columns holding only HEX codes become colours, not variables.
+  colours <- list()
+  for (cc in grep("_colour$", names(x), value = TRUE)) {
+    v <- sub("_colour$", "", cc)
+    if (!v %in% names(x) || v %in% c("well", "well_row", "well_col") || !all(is_hex(stats::na.omit(x[[cc]])))) next
+    ok <- !is.na(x[[cc]]) & !is.na(x[[v]]) & !duplicated(x[[v]])
+    colours[[v]] <- stats::setNames(normalize_hex(x[[cc]][ok]), x[[v]][ok])
+    x[[cc]] <- NULL
+  }
   # A full grid that is not a standard size is a custom plate; otherwise use
   # the smallest standard plate it fits on.
   fits <- vapply(PLATE_FORMATS, function(d) d[1] >= nr && d[2] >= nc, logical(1))
@@ -231,7 +249,7 @@ read_layout <- function(file) {
   for (v in setdiff(names(x), c("well", "well_row", "well_col"))) {
     plate[[v]] <- x[[v]][match(plate$well, x$well)]
   }
-  list(plate = plate, format = format)
+  list(plate = plate, format = format, colours = colours)
 }
 
 # Values of a variable in plate order (A1, A2, ...), blanks left out. Colours
@@ -250,11 +268,13 @@ fill_palette <- function(levels, colours = NULL) {
   pal
 }
 
+is_hex <- function(x) grepl("^#?([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$", trimws(x))
+
 # "#e41a1c" / "E41A1C" / "#f00" -> "#E41A1C"; anything else is an error.
 normalize_hex <- function(x) {
+  if (!length(x)) return(character())
+  if (!all(is_hex(x))) stop("Colours must be HEX codes like #E41A1C or #F00: '", paste(trimws(x[!is_hex(x)]), collapse = "', '"), "'")
   x <- toupper(sub("^#", "", trimws(x)))
-  if (!all(grepl("^([0-9A-F]{3}|[0-9A-F]{6})$", x)))
-    stop("Colours must be HEX codes like #E41A1C or #F00: '", paste(x[!grepl("^([0-9A-F]{3}|[0-9A-F]{6})$", x)], collapse = "', '"), "'")
   short <- nchar(x) == 3
   x[short] <- vapply(strsplit(x[short], ""), function(ch) paste(rep(ch, each = 2), collapse = ""), "")
   paste0("#", x)

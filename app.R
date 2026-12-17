@@ -232,7 +232,7 @@ server <- function(input, output, session) {
   observeEvent(input$import, {
     r <- tryCatch(read_layout(input$import$datapath), error = function(e) e)
     if (inherits(r, "error")) return(showNotification(conditionMessage(r), type = "error"))
-    rules(empty_rules()); base(r$plate); stop_editing()
+    rules(empty_rules()); base(r$plate); colours(r$colours); stop_editing()
     d <- plate_shape(r$plate)
     updateSelectInput(session, "n_wells", selected = r$format)
     updateNumericInput(session, "custom_rows", value = d[["rows"]])
@@ -292,7 +292,7 @@ server <- function(input, output, session) {
   output$table <- DT::renderDT(plate(), rownames = FALSE, options = list(pageLength = 12, scrollX = TRUE))
 
   stamp <- function(ext) function() paste0("plate_layout_", format(Sys.Date()), ".", ext)
-  output$dl_csv <- downloadHandler(stamp("csv"), function(file) write_layout(plate(), file))
+  output$dl_csv <- downloadHandler(stamp("csv"), function(file) write_layout(plate(), file, colours()))
   dims <- function() {   # ~1.1 inch per well, shrunk so big plates stay under 20 inches wide
     d <- plate_shape(plate()); f <- min(1, 20 / (1.1 * d[["cols"]] + 1))
     c(w = f * (1.1 * d[["cols"]] + 1), h = f * (1.1 * d[["rows"]]) + 2, well = f * 1.1)
