@@ -30,6 +30,15 @@ wells_help <- help_table(list(
   tags$p(class = "small mt-2 mb-1", "Mix them with commas, e.g. ", tags$code("A1-3, C, :12")),
   tags$p(class = "small mb-0", tags$b("Mouse:"), " click a well to add or remove it; drag a box to select a block."))
 
+colours_help <- help_table(list(
+    c("#E41A1C, #377EB8, #4DAF4A", "one colour per value, in order"),
+    c("#E41A1C", "the same colour for every value"),
+    c("#E41A1C, , #4DAF4A", "blank = default colour for that value"),
+    c("#F00", "short HEX also works")),
+  head = c("Type", "Means"),
+  tags$p(class = "small mt-2 mb-1", "Leave the box empty to keep the current colours."),
+  tags$p(class = "small mb-0", "You can also click a colour square under the plate to pick a colour."))
+
 ui <- page_sidebar(
   title = "PlateDesigner", fillable = FALSE,
   sidebar = sidebar(width = 360,
@@ -45,6 +54,7 @@ ui <- page_sidebar(
     textInput("variable", "Variable name", placeholder = "e.g. sample"),
     textInput("values", help_label("Values (comma-separated)", values_help), placeholder = "e.g. S1, S2, S3"),
     div(class = "small text-muted", style = "margin-top: -0.75rem; margin-bottom: 0.75rem;", textOutput("values_preview")),
+    textInput("colours", help_label("Colours (optional, HEX)", colours_help), placeholder = "e.g. #E41A1C, #377EB8"),
     checkboxInput("diff_each", "Different repeats per value", FALSE),
     conditionalPanel("!input.diff_each",
       numericInput("each", "Repeat each value (times)", 1, min = 1, step = 1)),
@@ -67,10 +77,16 @@ ui <- page_sidebar(
   tags$script(HTML("let dragging = false;
     $(document).on('mousedown', '#plate', () => { dragging = true; });
     $(document).on('mouseup', () => { if (!dragging) return; dragging = false;
-      setTimeout(() => Shiny.setInputValue('plate_mouseup', Date.now(), {priority: 'event'}), 0); });")),
+      setTimeout(() => Shiny.setInputValue('plate_mouseup', Date.now(), {priority: 'event'}), 0); });
+    // Legend: a colour square opens the system colour picker; the arrow resets one value.
+    $(document).on('change', '.pd-swatch', e => Shiny.setInputValue('pick_colour',
+      {value: e.target.getAttribute('data-value'), colour: e.target.value}, {priority: 'event'}));
+    $(document).on('click', '.pd-reset', e => { e.preventDefault(); Shiny.setInputValue('reset_colour',
+      e.currentTarget.getAttribute('data-value'), {priority: 'event'}); });")),
   card(
     plotOutput("plate", height = "520px", click = "plate_click",
                brush = brushOpts("plate_brush", delay = 100, resetOnNew = TRUE)),
+    uiOutput("legend"),
     layout_columns(
       selectInput("fill_var", "Colour by", character()),
       checkboxGroupInput("label_vars", "Show in wells", character(), inline = TRUE),
@@ -129,6 +145,16 @@ server <- function(input, output, session) {
   output$cancel_ui <- renderUI(if (!is.null(editing())) actionButton("cancel_edit", "Cancel", class = "btn-sm"))
   observeEvent(input$cancel_edit, stop_editing())
 
+  # The user's colours: list(variable = c(value = "#RRGGBB", ...)).
+  colours <- reactiveVal(list())
+  set_colours <- function(var, cl) {      # cl: value -> colour, NA = back to default
+    m <- colours(); cur <- m[[var]] %||% character()
+    cur[names(cl)] <- cl
+    m[[var]] <- cur[!is.na(cur)]
+    colours(m)
+  }
+  fill_colours <- function() if (isTruthy(input$fill_var)) colours()[[input$fill_var]]
+
   observeEvent(input$add, {
     each <- if (isTRUE(input$diff_each)) input$each_list else as.character(input$each %||% 1)
     r <- data.frame(variable = trimws(input$variable), values = input$values,
@@ -138,6 +164,10 @@ server <- function(input, output, session) {
     new[i, ] <- r
     err <- grep(paste0("^#", i, ": "), build_plate(base(), new)$errors, value = TRUE)   # check before saving
     if (length(err)) return(showNotification(sub("^#[0-9]+: ", "", err), type = "error"))
+    cl <- tryCatch(parse_colours(input$colours, parse_values(input$values)), error = function(e) e)
+    if (inherits(cl, "error")) return(showNotification(conditionMessage(cl), type = "error"))
+    set_colours(r$variable, cl)
+    updateTextInput(session, "colours", value = "")
     rules(new)
     stop_editing()
     updateTextInput(session, "wells", value = "")
@@ -161,6 +191,10 @@ server <- function(input, output, session) {
     else updateNumericInput(session, "each", value = as.integer(x$each))
     updateRadioButtons(session, "by", selected = x$by)
     updateTextInput(session, "wells", value = x$wells)
+    vals <- tryCatch(unique(parse_values(x$values)), error = function(e) character())
+    own <- colours()[[x$variable]]
+    updateTextInput(session, "colours", value =
+      if (any(vals %in% names(own))) paste(ifelse(vals %in% names(own), own[vals], ""), collapse = ", ") else "")
     editing(i)
     updateActionButton(session, "add", label = paste("Update assignment", i))
   })
@@ -174,7 +208,7 @@ server <- function(input, output, session) {
     footer = tagList(modalButton("Cancel"), actionButton("clear_ok", "Clear plate", class = "btn-danger")))))
   observeEvent(input$clear_ok, {
     removeModal(); stop_editing()
-    rules(empty_rules()); base(tryCatch(new_blank(), error = function(e) blank_plate(96)))
+    rules(empty_rules()); colours(list()); base(tryCatch(new_blank(), error = function(e) blank_plate(96)))
     updateTextInput(session, "wells", value = "")
   })
 
@@ -216,18 +250,42 @@ server <- function(input, output, session) {
                              selected = intersect(c(input$label_vars, new_vars), vars))
   })
 
+  observeEvent(input$pick_colour, if (isTruthy(input$fill_var))
+    set_colours(input$fill_var, setNames(normalize_hex(input$pick_colour$colour), input$pick_colour$value)))
+  observeEvent(input$reset_colour, if (isTruthy(input$fill_var))
+    set_colours(input$fill_var, setNames(NA_character_, input$reset_colour)))
+  observeEvent(input$reset_all_colours, colours(list()))
+
+  # Clickable legend under the plate (exports draw ggplot's own legend).
+  output$legend <- renderUI({
+    lv <- fill_levels(plate(), input$fill_var)
+    if (!length(lv)) return(NULL)
+    pal <- fill_palette(lv, fill_colours()); own <- names(fill_colours())
+    div(class = "d-flex flex-wrap align-items-center gap-3 small",
+      tags$b(input$fill_var),
+      lapply(lv, function(v) tags$span(class = "d-inline-flex align-items-center gap-1",
+        tags$input(type = "color", class = "pd-swatch", value = tolower(pal[[v]]), `data-value` = v,
+                   title = paste("Pick a colour for", v), `aria-label` = paste("Colour for", v),
+                   style = "width: 1.6rem; height: 1.6rem; padding: 0; border: 1px solid #999; cursor: pointer;"),
+        v,
+        if (v %in% own) tags$a(href = "#", class = "pd-reset text-decoration-none", `data-value` = v,
+                               title = paste("Back to the default colour for", v), "\u21ba"))),
+      if (length(unlist(colours()))) actionLink("reset_all_colours", "Reset all colours"))
+  })
+
   output$errors <- renderUI({
     e <- built()$errors
     if (length(e)) div(class = "text-danger", "Not applied after the plate size changed:", tags$ul(lapply(e, tags$li)))
   })
 
-  fig <- function(sel = character(), well_in) plot_plate(plate(), input$fill_var, input$label_vars, sel, well_in = well_in,
-                                                          label_pt = input$label_pt)
+  fig <- function(sel = character(), well_in, show_legend = TRUE)
+    plot_plate(plate(), input$fill_var, input$label_vars, sel, well_in = well_in, label_pt = input$label_pt,
+               colours = fill_colours(), show_legend = show_legend)
   output$plate <- renderPlot({
     redraw()
     d <- plate_shape(plate())   # on screen: one well's share of the 520 px tall plot, at 96 px per inch
     w <- min((session$clientData$output_plate_width %||% 800) / (d[["cols"]] + 1), 400 / (d[["rows"]] + 1)) / 96
-    fig(if (inherits(typed(), "error")) character() else typed(), w)
+    fig(if (inherits(typed(), "error")) character() else typed(), w, show_legend = FALSE)
   }, res = 96)
   output$rules <- DT::renderDT({ r <- rules(); rownames(r) <- NULL; r }, rownames = TRUE, selection = "single",
                                options = list(dom = "t", pageLength = 1000, ordering = FALSE))

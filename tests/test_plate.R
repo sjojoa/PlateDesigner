@@ -192,3 +192,23 @@ test_that("audit fixes", {
   f <- tempfile(fileext = ".csv"); writeLines("well,sample", f)
   expect_error(read_layout(f), "no wells")
 })
+
+test_that("colours", {
+  expect_equal(normalize_hex(c("#e41a1c", "377EB8", " #f00 ")), c("#E41A1C", "#377EB8", "#FF0000"))
+  expect_error(normalize_hex("red"), "HEX")
+  expect_error(normalize_hex("#12345"), "HEX")
+  # one per value, blanks = default, a single colour for all, empty = no change
+  expect_equal(parse_colours("#E41A1C, , #00f", c("a", "b", "c")), c(a = "#E41A1C", b = NA, c = "#0000FF"))
+  expect_equal(parse_colours("#E41A1C", c("a", "b", "a")), c(a = "#E41A1C", b = "#E41A1C"))
+  expect_length(parse_colours("  ", c("a", "b")), 0)
+  expect_error(parse_colours("#E41A1C, #00F", c("a", "b", "c")), "one colour per value")
+  # palette: defaults, with the user's colours on top; unknown values ignored
+  pal <- fill_palette(c("x", "y"), c(y = "#000000", zz = "#FFFFFF"))
+  expect_equal(names(pal), c("x", "y"))
+  expect_equal(pal[["y"]], "#000000")
+  expect_equal(pal[["x"]], scales::hue_pal()(2)[1])
+  # the plot uses them
+  p <- fill_series(blank_plate(6), c("A1", "A2"), "g", c("SLC38A7", "empty"))
+  d <- ggplot2::ggplot_build(plot_plate(p, "g", colours = c(empty = "#123456")))$data[[1]]
+  expect_equal(d$fill[1:3], c(scales::hue_pal()(2)[1], "#123456", NA))
+})

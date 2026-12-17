@@ -234,12 +234,56 @@ read_layout <- function(file) {
   list(plate = plate, format = format)
 }
 
+# Values of a variable in plate order (A1, A2, ...), blanks left out. Colours
+# and the legend follow this order.
+fill_levels <- function(plate, var) {
+  if (is.null(var) || !var %in% variable_names(plate)) return(character())
+  unique(stats::na.omit(plate[[var]]))
+}
+
+# Colour for each value: the default ggplot palette, with the user's own
+# colours (a named vector, value -> "#RRGGBB") put on top.
+fill_palette <- function(levels, colours = NULL) {
+  pal <- stats::setNames(scales::hue_pal()(length(levels)), levels)
+  own <- colours[names(colours) %in% levels]
+  pal[names(own)] <- own
+  pal
+}
+
+# "#e41a1c" / "E41A1C" / "#f00" -> "#E41A1C"; anything else is an error.
+normalize_hex <- function(x) {
+  x <- toupper(sub("^#", "", trimws(x)))
+  if (!all(grepl("^([0-9A-F]{3}|[0-9A-F]{6})$", x)))
+    stop("Colours must be HEX codes like #E41A1C or #F00: '", paste(x[!grepl("^([0-9A-F]{3}|[0-9A-F]{6})$", x)], collapse = "', '"), "'")
+  short <- nchar(x) == 3
+  x[short] <- vapply(strsplit(x[short], ""), function(ch) paste(rep(ch, each = 2), collapse = ""), "")
+  paste0("#", x)
+}
+
+# Read the form's Colours text for these values. Returns a named vector
+# value -> colour, where NA means "back to the default colour". One colour
+# is used for every value; otherwise give one per value (blank = default).
+# Empty text returns an empty vector (leave colours as they are).
+parse_colours <- function(text, values) {
+  cols <- trimws(strsplit(text, ",", fixed = TRUE)[[1]])
+  if (!length(cols) || all(!nzchar(cols))) return(stats::setNames(character(), character()))
+  values <- unique(values)
+  if (length(cols) == 1) cols <- rep(cols, length(values))
+  if (length(cols) != length(values))
+    stop("Give one colour per value (", length(values), " different values, ", length(cols), " colours), or a single colour for all.")
+  out <- stats::setNames(rep(NA_character_, length(values)), values)
+  given <- nzchar(cols)
+  out[given] <- normalize_hex(cols[given])
+  out
+}
+
 # Draw the plate. x = column number, y = -row number (row A on top); plain
 # numeric axes so Shiny brush/click coordinates map straight onto wells.
 # well_in = printed width of one well in inches; text is sized to fit it
-# unless label_pt (well text size in points) is given.
+# unless label_pt (well text size in points) is given. colours = the
+# user's colours for fill_var's values (see fill_palette).
 plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selected = character(),
-                       well_in = 0.5, label_pt = NA) {
+                       well_in = 0.5, label_pt = NA, colours = NULL, show_legend = TRUE) {
   nr <- length(unique(plate$well_row)); nc <- max(plate$well_col)
   # Helper columns start with "." so they never clash with a variable's name.
   df <- plate
@@ -248,7 +292,8 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
   df$.psel <- df$well %in% selected
   has_fill <- !is.null(fill_var) && fill_var %in% variable_names(plate)
   # Colours in plate order (S1, S2, ... S10), not alphabetical (S1, S10, S2).
-  df$.pfill <- if (has_fill) factor(df[[fill_var]], levels = unique(stats::na.omit(df[[fill_var]]))) else NA
+  lv <- fill_levels(plate, fill_var)
+  df$.pfill <- if (has_fill) factor(df[[fill_var]], levels = lv) else NA
   label_vars <- intersect(label_vars, variable_names(plate))
   df$.plab <- if (length(label_vars)) {
     apply(df[label_vars], 1, function(v) paste(v[!is.na(v) & nzchar(v)], collapse = "\n"))
@@ -275,8 +320,9 @@ plot_plate <- function(plate, fill_var = NULL, label_vars = character(), selecte
                    axis.text = ggplot2::element_text(size = axis_pt))
   if (!has_fill) g <- g + ggplot2::scale_fill_manual(values = "white", na.value = "white", guide = "none")
   # With many values the legend would bury the plate; the well labels show them instead.
-  else g <- g + ggplot2::scale_fill_discrete(na.value = "white", na.translate = FALSE,
-                                             guide = if (nlevels(df$.pfill) > 12) "none" else "legend")
+  else g <- g + ggplot2::scale_fill_manual(values = fill_palette(lv, colours), breaks = lv,
+                                           na.value = "white", na.translate = FALSE,
+                                           guide = if (!show_legend || length(lv) > 12) "none" else "legend")
   g
 }
 

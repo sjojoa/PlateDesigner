@@ -19,6 +19,7 @@ the same job without code, and its CSV uses the same column names
 - Replicates: repeat each value a fixed number of times, or a different number per value
 - A list of assignments that you can click to edit, or delete
 - Colour by any variable, show any variables as text in the wells
+- Choose your own colours: HEX codes in the form, or click a colour square under the plate to open a colour picker
 - Export the layout as **CSV** and the figure as **PNG** or **PDF**; import a CSV to keep editing
 
 ## Install
@@ -52,6 +53,8 @@ Quit it from the Dock to stop R. Run the script again if you move the folder or 
 2. **Add an assignment** and click **Add to plate**:
    - **Variable name**, e.g. `sample`
    - **Values**, separated by commas (click the **?** for the full list)
+   - **Colours** (optional): HEX codes, one per value (`#E41A1C, #377EB8`), or one for all.
+     A blank entry (`#E41A1C, , #4DAF4A`) means the default colour for that value.
    - **Repeat each value**, e.g. 3 for triplicates. Tick *Different repeats per value* to give one number per value.
    - **Fill direction**: across rows (A1, A2, ...) or down columns (A1, B1, ...)
    - **Wells** (click the **?** for the full list), or click wells / drag a box on the plate
@@ -59,7 +62,8 @@ Quit it from the Dock to stop R. Run the script again if you move the folder or 
    If there are more wells than values, the values start again from the first one.
 3. Assignments are listed under the plate and applied top to bottom, so later ones overwrite earlier ones.
    **Click one to edit it**, or select it and click *Delete selected*.
-4. Choose **Colour by** and **Show in wells**. Text is sized to fit each well;
+4. Choose **Colour by** and **Show in wells**. Under the plate, **click a colour square** to pick
+   a new colour; **↺** puts that value back to its default colour, and **Reset all colours** resets everything. Text is sized to fit each well;
    type a *Well text size* (pt) to set it yourself.
 5. **Download** the layout CSV, PNG or PDF. **Import layout CSV** to continue later.
 
