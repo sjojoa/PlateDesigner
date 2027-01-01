@@ -9,6 +9,10 @@ Inspired by the [tidyqpcr](https://github.com/ropensci/tidyqpcr) functions
 the same job without code, and its CSV uses the same column names
 (`well`, `well_row`, `well_col`), so it joins straight onto qPCR data.
 
+![The PlateDesigner interface: assignment form on the left, the plate, its legend and the list of assignments on the right](docs/interface.png)
+
+An exported figure:
+
 ![Example 96-well layout](docs/example.png)
 
 ## Features
